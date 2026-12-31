@@ -1,7 +1,90 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import mysql from "mysql2/promise";
+import { Client as PgClient } from "pg";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const projectRoot = path.resolve(__dirname, "..");
+
+function loadEnvLocal() {
+  const envPath = path.join(projectRoot, ".env.local");
+  if (!fs.existsSync(envPath)) return;
+  const content = fs.readFileSync(envPath, "utf8");
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eq = line.indexOf("=");
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq).trim();
+    let val = line.slice(eq + 1).trim();
+    if (
+      (val.startsWith('"') && val.endsWith('"')) ||
+      (val.startsWith("'") && val.endsWith("'"))
+    ) {
+      val = val.slice(1, -1);
+    }
+    if (process.env[key] === undefined) {
+      process.env[key] = val;
+    }
+  }
+}
+
+loadEnvLocal();
 
 const BASE = process.env.TEST_BASE_URL || "http://127.0.0.1:3099";
+
+async function createDbHarness() {
+  const provider = (process.env.DATABASE_PROVIDER || "mysql").trim().toLowerCase();
+  const isPostgres =
+    provider === "supabase" || provider === "postgres" || provider === "postgresql";
+
+  if (isPostgres) {
+    const databaseUrl = process.env.DATABASE_URL?.trim();
+    if (!databaseUrl) {
+      throw new Error("DATABASE_URL is required when DATABASE_PROVIDER=supabase");
+    }
+    const parsed = new URL(databaseUrl);
+    const isLocal =
+      parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
+    if (!isLocal) parsed.searchParams.delete("sslmode");
+
+    const client = new PgClient({
+      connectionString: parsed.toString(),
+      ssl: isLocal ? false : { rejectUnauthorized: false },
+    });
+    await client.connect();
+    return {
+      provider: "supabase",
+      async query(mysqlSql, pgSql, params = []) {
+        const res = await client.query(pgSql, params);
+        return res.rows;
+      },
+      async close() {
+        await client.end();
+      },
+    };
+  }
+
+  const conn = await mysql.createConnection({
+    host: process.env.MYSQL_HOST || "127.0.0.1",
+    port: Number(process.env.MYSQL_PORT || 3306),
+    user: process.env.MYSQL_USER || "root",
+    password: process.env.MYSQL_PASSWORD ?? "",
+    database: process.env.MYSQL_DATABASE || "eterna_care",
+  });
+  return {
+    provider: "mysql",
+    async query(mysqlSql, _pgSql, params = []) {
+      const [rows] = await conn.execute(mysqlSql, params);
+      return rows;
+    },
+    async close() {
+      await conn.end();
+    },
+  };
+}
 
 async function loginAs(email, password = "EternaCare@2026") {
   const res = await fetch(`${BASE}/api/auth/login`, {
@@ -15,14 +98,14 @@ async function loginAs(email, password = "EternaCare@2026") {
   return { status: res.status, data, cookie: match ? `ec_session=${match[1]}` : "", setCookie };
 }
 
-async function api(path, { method = "GET", cookie = "", body, headers = {} } = {}) {
+async function api(urlPath, { method = "GET", cookie = "", body, headers = {} } = {}) {
   const isForm = body instanceof FormData;
   const reqHeaders = { ...headers };
   if (cookie) reqHeaders.Cookie = cookie;
   if (body && !isForm && typeof body !== "string") {
     reqHeaders["Content-Type"] = "application/json";
   }
-  const res = await fetch(`${BASE}${path}`, {
+  const res = await fetch(`${BASE}${urlPath}`, {
     method,
     headers: reqHeaders,
     body: !body ? undefined : isForm || typeof body === "string" ? body : JSON.stringify(body),
@@ -45,13 +128,7 @@ async function test(name, fn) {
 }
 
 async function main() {
-  const db = await mysql.createConnection({
-    host: process.env.MYSQL_HOST || "127.0.0.1",
-    port: Number(process.env.MYSQL_PORT || 3306),
-    user: process.env.MYSQL_USER || "root",
-    password: process.env.MYSQL_PASSWORD ?? "",
-    database: process.env.MYSQL_DATABASE || "eterna_care",
-  });
+  const db = await createDbHarness();
 
   try {
     // 1. Auth, HttpOnly Cookie & RBAC
@@ -89,7 +166,7 @@ async function main() {
       assert.ok(opsCookie && finCookie && invCookie && admCookie);
     });
 
-    await test("Auth: new family registration persists in MySQL and issues session", async () => {
+    await test(`Auth: new family registration persists in ${db.provider} and issues session`, async () => {
       const reg = await api("/api/auth/register", {
         method: "POST",
         body: {
@@ -175,8 +252,9 @@ async function main() {
       assert.equal(enroll.status, 201);
       assert.equal(enroll.payload.installments.length, 36);
 
-      const [sumRows] = await db.execute(
+      const sumRows = await db.query(
         "SELECT COUNT(*) AS cnt, SUM(amount_due) AS total FROM pre_need_installments WHERE contract_id = ?",
+        "SELECT COUNT(*) AS cnt, SUM(amount_due) AS total FROM pre_need_installments WHERE contract_id = $1",
         [enroll.payload.contract.contractId]
       );
       assert.equal(Number(sumRows[0].cnt), 36);
@@ -255,7 +333,8 @@ async function main() {
       assert.equal(tampered.status, 401);
       assert.equal(tampered.payload.code, "ERR_INVALID_WEBHOOK_HMAC");
 
-      const [auditRows] = await db.execute(
+      const auditRows = await db.query(
+        "SELECT action_code FROM audit_logs WHERE entity_ref = 'evt_test_tampered_01' LIMIT 1",
         "SELECT action_code FROM audit_logs WHERE entity_ref = 'evt_test_tampered_01' LIMIT 1"
       );
       assert.equal(auditRows[0]?.action_code, "SECURITY_WEBHOOK_HMAC_REJECTED");
@@ -263,7 +342,10 @@ async function main() {
 
     // 6. TC-08 Concurrent Last-Unit Reservation Conflict
     await test("TC-08: Two concurrent reservations on 1-unit CSK-NAR-03 produce [201, 409] with alternatives", async () => {
-      const [prods] = await db.execute("SELECT product_id FROM memorial_products WHERE sku = 'CSK-NAR-03'");
+      const prods = await db.query(
+        "SELECT product_id FROM memorial_products WHERE sku = 'CSK-NAR-03'",
+        "SELECT product_id FROM memorial_products WHERE sku = 'CSK-NAR-03'"
+      );
       const narraId = Number(prods[0].product_id);
 
       const [r1, r2] = await Promise.all([
@@ -312,7 +394,10 @@ async function main() {
     // 8. TC-10 Partial Delivery & HTTP 503 Exponential Backoff
     await test("TC-10: Partial supplier delivery sets PARTIAL and increments stock; HTTP 503 tracks exponential backoff", async () => {
       // Seeded PO #2 (PO-2026-0095) is APPROVED with item #3 (GRV-GRN-01: 2 of 6 received)
-      const [beforeInv] = await db.execute("SELECT qty_on_hand FROM inventory WHERE product_id = 6");
+      const beforeInv = await db.query(
+        "SELECT qty_on_hand FROM inventory WHERE product_id = 6",
+        "SELECT qty_on_hand FROM inventory WHERE product_id = 6"
+      );
       const prevOnHand = Number(beforeInv[0].qty_on_hand);
 
       const del = await api("/api/deliveries", {
@@ -328,7 +413,10 @@ async function main() {
       assert.equal(del.status, 201);
       assert.equal(del.payload.purchaseOrder.deliveryStatus, "PARTIAL");
 
-      const [afterInv] = await db.execute("SELECT qty_on_hand FROM inventory WHERE product_id = 6");
+      const afterInv = await db.query(
+        "SELECT qty_on_hand FROM inventory WHERE product_id = 6",
+        "SELECT qty_on_hand FROM inventory WHERE product_id = 6"
+      );
       assert.equal(Number(afterInv[0].qty_on_hand), prevOnHand + 2);
 
       // HTTP 503 simulated SMS failure + exponential backoff retry
@@ -428,7 +516,7 @@ async function main() {
 
     console.log(`\nALL ${results.length} INTEGRATION TESTS PASSED.`);
   } finally {
-    await db.end();
+    await db.close();
   }
 }
 

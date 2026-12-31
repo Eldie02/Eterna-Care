@@ -138,7 +138,11 @@ export function handleApiError(err: unknown): NextResponse {
     );
   }
 
-  if (typed?.code === "ERR_DUPLICATE_PAYMENT" || typed?.code === "ER_DUP_ENTRY") {
+  if (
+    typed?.code === "ERR_DUPLICATE_PAYMENT" ||
+    typed?.code === "ER_DUP_ENTRY" ||
+    typed?.code === "23505"
+  ) {
     return NextResponse.json(
       {
         ok: false,

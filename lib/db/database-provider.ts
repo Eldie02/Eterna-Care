@@ -35,6 +35,27 @@ import {
   MySQLSupplierRepository,
 } from "./providers/mysql/inventory-procurement-repositories";
 import { MySQLNotificationRepository } from "./providers/mysql/notification-repository";
+import {
+  PostgresAuditLogRepository,
+  PostgresUserRepository,
+} from "./providers/postgres/user-audit-repositories";
+import {
+  PostgresChapelRepository,
+  PostgresCustomerRepository,
+  PostgresFuneralCaseRepository,
+  PostgresStaffRepository,
+} from "./providers/postgres/customer-case-repositories";
+import {
+  PostgresPaymentRepository,
+  PostgresPreNeedRepository,
+} from "./providers/postgres/preneed-payment-repositories";
+import {
+  PostgresInventoryRepository,
+  PostgresMemorialProductRepository,
+  PostgresPurchaseOrderRepository,
+  PostgresSupplierRepository,
+} from "./providers/postgres/inventory-procurement-repositories";
+import { PostgresNotificationRepository } from "./providers/postgres/notification-repository";
 
 export interface RepositoryBundle {
   provider: DatabaseProviderName;
@@ -56,7 +77,7 @@ export interface RepositoryBundle {
 export class UnimplementedDatabaseProviderError extends Error {
   constructor(providerName: string) {
     super(
-      `DATABASE_PROVIDER="${providerName}" is reserved for Stage 2 production migration and is intentionally unimplemented in Stage 1. Set DATABASE_PROVIDER=mysql in .env.local.`
+      `DATABASE_PROVIDER="${providerName}" is intentionally unimplemented. Set DATABASE_PROVIDER=supabase (or mysql) in .env.local.`
     );
     this.name = "UnimplementedDatabaseProviderError";
   }
@@ -65,7 +86,7 @@ export class UnimplementedDatabaseProviderError extends Error {
 export class InvalidDatabaseProviderError extends Error {
   constructor(providerName: string) {
     super(
-      `Invalid DATABASE_PROVIDER="${providerName}". Supported Stage 1 provider is "mysql" (with "firebase" reserved for Stage 2).`
+      `Invalid DATABASE_PROVIDER="${providerName}". Supported providers are "supabase" (or "postgres") and "mysql".`
     );
     this.name = "InvalidDatabaseProviderError";
   }
@@ -73,11 +94,15 @@ export class InvalidDatabaseProviderError extends Error {
 
 declare global {
   var __eternaCareMysqlRepositories: RepositoryBundle | undefined;
+  var __eternaCarePostgresRepositories: RepositoryBundle | undefined;
 }
 
 export function getActiveDatabaseProviderName(): DatabaseProviderName {
   const raw = (process.env.DATABASE_PROVIDER || "mysql").trim().toLowerCase();
   if (raw === "mysql") return "mysql";
+  if (raw === "supabase" || raw === "postgres" || raw === "postgresql") {
+    return "supabase";
+  }
   if (raw === "firebase") {
     throw new UnimplementedDatabaseProviderError(raw);
   }
@@ -86,6 +111,28 @@ export function getActiveDatabaseProviderName(): DatabaseProviderName {
 
 export function getRepositories(): RepositoryBundle {
   const provider = getActiveDatabaseProviderName();
+
+  if (provider === "supabase") {
+    if (!globalThis.__eternaCarePostgresRepositories) {
+      globalThis.__eternaCarePostgresRepositories = {
+        provider: "supabase",
+        users: new PostgresUserRepository(),
+        customers: new PostgresCustomerRepository(),
+        chapels: new PostgresChapelRepository(),
+        staff: new PostgresStaffRepository(),
+        funeralCases: new PostgresFuneralCaseRepository(),
+        preNeed: new PostgresPreNeedRepository(),
+        payments: new PostgresPaymentRepository(),
+        products: new PostgresMemorialProductRepository(),
+        inventory: new PostgresInventoryRepository(),
+        suppliers: new PostgresSupplierRepository(),
+        purchaseOrders: new PostgresPurchaseOrderRepository(),
+        notifications: new PostgresNotificationRepository(),
+        auditLogs: new PostgresAuditLogRepository(),
+      };
+    }
+    return globalThis.__eternaCarePostgresRepositories;
+  }
 
   if (provider === "mysql") {
     if (!globalThis.__eternaCareMysqlRepositories) {

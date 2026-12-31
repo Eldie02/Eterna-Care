@@ -446,7 +446,7 @@ export interface NotificationRepository {
     storedFilename: string;
     mimeType: string;
     sizeBytes: number;
-    storageProvider: "local" | "firebase";
+    storageProvider: "local" | "supabase" | "firebase";
     uploadedBy?: number | null;
   }): Promise<DocumentRecord>;
   findDocumentById(documentId: number): Promise<DocumentRecord | null>;

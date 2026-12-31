@@ -1,6 +1,6 @@
 export type ActorCode = "ACT-01" | "ACT-02" | "ACT-03" | "ACT-04" | "ACT-05";
 
-export type DatabaseProviderName = "mysql" | "firebase";
+export type DatabaseProviderName = "mysql" | "supabase" | "firebase";
 
 export interface RoleRecord {
   roleId: number;
@@ -396,7 +396,7 @@ export interface DocumentRecord {
   storedFilename: string;
   mimeType: string;
   sizeBytes: number;
-  storageProvider: "local" | "firebase";
+  storageProvider: "local" | "supabase" | "firebase";
   createdAt: string;
 }
 
