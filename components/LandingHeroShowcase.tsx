@@ -31,6 +31,14 @@ const CHAPEL_SLOTS = [
     available: true,
     tone: "available" as const,
   },
+  {
+    id: "chapel-d",
+    name: "Chapel D",
+    shortStatus: "Available",
+    detail: "Premier Executive Sanctuary · Open for 5-day viewing · Capacity 150 guests",
+    available: true,
+    tone: "available" as const,
+  },
 ] as const;
 
 export function LandingHeroShowcase() {
@@ -120,7 +128,7 @@ export function LandingHeroShowcase() {
             <div className="absolute right-[16px] top-[16px] w-[248px] rounded-[14px] border border-[#a0dbf3]/80 bg-white/95 p-[14px] shadow-[0_14px_34px_rgba(6,47,88,0.15)] backdrop-blur-md">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-[10.5px] font-semibold tracking-[0.04em] text-[#0a5b91]">
-                  CASE EC-260128
+                  CASE EC-SVC-2026-0041
                 </span>
                 <span className="rounded-full bg-[#309a62]/15 px-[9px] py-[2px] font-sans text-[11px] font-semibold text-[#309a62]">
                   Verified
@@ -144,11 +152,11 @@ export function LandingHeroShowcase() {
                     aria-hidden="true"
                     className="inline-block size-[6px] rounded-full bg-[#309a62]"
                   />
-                  1 of 3 Open
+                  2 of 4 Open
                 </span>
               </div>
 
-              <div className="mt-[10px] grid grid-cols-3 gap-[8px]">
+              <div className="mt-[10px] grid grid-cols-2 gap-[8px] sm:grid-cols-4">
                 {CHAPEL_SLOTS.map((slot) => {
                   const isPicked = slot.id === activeChapel.id;
                   return (
@@ -283,7 +291,7 @@ export function LandingHeroShowcase() {
                 ✓ HMAC-SHA256 Verified
               </span>
               <span className="rounded-full bg-[#a0dbf3]/25 px-2.5 py-1 font-semibold text-[#062f58]">
-                OR EC-OR-2026-10482
+                OR EC-OR-2026-10483 (Preview)
               </span>
               <span className="rounded-full bg-[#0a5b91]/12 px-2.5 py-1 font-semibold text-[#0a5b91]">
                 Xero Auto-Synced

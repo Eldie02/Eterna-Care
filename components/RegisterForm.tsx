@@ -1,16 +1,15 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { FormEvent, useMemo, useState } from "react";
-
-type AccountType = "staff" | "family";
 
 function computePasswordStrength(pw: string): {
   score: number;
   label: string;
 } {
   if (!pw) {
-    return { score: 4, label: "Strong credentials ready" };
+    return { score: 0, label: "Enter at least 8 characters" };
   }
   let score = 0;
   if (pw.length >= 8) score += 1;
@@ -25,15 +24,16 @@ function computePasswordStrength(pw: string): {
 }
 
 export function RegisterForm() {
-  const [accountType, setAccountType] = useState<AccountType>("staff");
+  const router = useRouter();
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
-  const [branchName, setBranchName] = useState("");
+  const [addressBarangay, setAddressBarangay] = useState("Brgy. Menzi");
   const [email, setEmail] = useState("");
   const [mobile, setMobile] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [consent, setConsent] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState<{
     type: "success" | "error";
     text: string;
@@ -44,21 +44,13 @@ export function RegisterForm() {
     [password]
   );
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
     if (!firstName.trim() || !lastName.trim() || !email.trim() || !mobile.trim()) {
       setNotice({
         type: "error",
-        text: "Please enter your name, email address, and mobile number.",
-      });
-      return;
-    }
-
-    if (accountType === "staff" && !branchName.trim()) {
-      setNotice({
-        type: "error",
-        text: "Please enter your funeral home or branch name.",
+        text: "Please enter your first name, last name, email address, and mobile number.",
       });
       return;
     }
@@ -79,63 +71,63 @@ export function RegisterForm() {
       return;
     }
 
-    setNotice({
-      type: "success",
-      text: `Static preview ready: ${
-        accountType === "staff" ? "Funeral Home Staff" : "Family Member"
-      } registration validated for ${firstName.trim()} ${lastName.trim()} (${email.trim()}).`,
-    });
+    setSubmitting(true);
+    setNotice(null);
+
+    try {
+      const res = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fullName: `${firstName.trim()} ${lastName.trim()}`,
+          email: email.trim(),
+          mobileNo: mobile.trim(),
+          addressBarangay: addressBarangay.trim() || "Brgy. Menzi",
+          cityMunicipality: "Mati City, Davao Oriental",
+          password,
+          dpaConsent: consent,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok: boolean;
+        error?: string;
+        redirectTo?: string;
+      };
+
+      if (!res.ok || !data.ok) {
+        setNotice({
+          type: "error",
+          text: data.error || "Unable to complete registration.",
+        });
+        setSubmitting(false);
+        return;
+      }
+
+      setNotice({
+        type: "success",
+        text: "Family Portal account registered in MySQL. Redirecting to your sanctuary dashboard...",
+      });
+      router.push(data.redirectTo || "/portal");
+      router.refresh();
+    } catch {
+      setNotice({
+        type: "error",
+        text: "Unable to connect to EternaCare database server.",
+      });
+      setSubmitting(false);
+    }
   }
 
   return (
     <div className="flex w-full max-w-[468px] flex-col">
       <h1 className="font-serif text-[34px] font-semibold leading-[1.18] tracking-[-0.015em] text-[#062f58]">
-        Create your account
+        Create your Family account
       </h1>
 
       <p className="mt-[8px] font-sans text-[14.5px] leading-[1.55] text-[#475569]">
-        Select Funeral Home Staff or Bereaved Family portal access.
+        Register for ACT-01 Bereaved Family &amp; Pre-Need Portal access.
+        Internal staff accounts are provisioned by System Administration (ACT-05).
       </p>
-
-      {/* Segmented Toggle — clean solid pill */}
-      <div
-        role="tablist"
-        aria-label="Account role selection"
-        className="mt-[22px] grid grid-cols-2 rounded-[12px] border border-[#a0dbf3]/90 bg-white/65 p-[5px] backdrop-blur-xs"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={accountType === "staff"}
-          onClick={() => {
-            setAccountType("staff");
-            setNotice(null);
-          }}
-          className={`h-[37px] cursor-pointer rounded-[8px] font-sans text-[13.5px] font-semibold transition-all ${
-            accountType === "staff"
-              ? "bg-[#062f58] text-white shadow-[0_2px_8px_rgba(6,47,88,0.16)]"
-              : "text-[#062f58]/75 hover:text-[#062f58]"
-          }`}
-        >
-          Funeral Home / Staff
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={accountType === "family"}
-          onClick={() => {
-            setAccountType("family");
-            setNotice(null);
-          }}
-          className={`h-[37px] cursor-pointer rounded-[8px] font-sans text-[13.5px] font-semibold transition-all ${
-            accountType === "family"
-              ? "bg-[#062f58] text-white shadow-[0_2px_8px_rgba(6,47,88,0.16)]"
-              : "text-[#062f58]/75 hover:text-[#062f58]"
-          }`}
-        >
-          Family Member
-        </button>
-      </div>
 
       <form
         onSubmit={handleSubmit}
@@ -182,27 +174,21 @@ export function RegisterForm() {
           </div>
         </div>
 
-        {/* Branch / Reference */}
+        {/* Barangay in Mati City */}
         <div className="flex flex-col gap-[6px]">
           <label
-            htmlFor="register-branch"
+            htmlFor="register-barangay"
             className="font-sans text-[13.5px] font-semibold text-[#062f58]"
           >
-            {accountType === "staff"
-              ? "Funeral home / branch name"
-              : "Funeral home branch or case reference (optional)"}
+            Barangay / Address in Mati City
           </label>
           <input
-            id="register-branch"
-            name="branchName"
+            id="register-barangay"
+            name="addressBarangay"
             type="text"
-            value={branchName}
-            onChange={(e) => setBranchName(e.target.value)}
-            placeholder={
-              accountType === "staff"
-                ? "MCC Funeral Corporation — Mati City"
-                : "MCC Funeral Corporation — Mati City or Case EC-260128"
-            }
+            value={addressBarangay}
+            onChange={(e) => setAddressBarangay(e.target.value)}
+            placeholder="Brgy. Menzi, Mati City"
             className="h-[46px] w-full rounded-[10px] border border-[#0a5b91]/25 bg-white/95 px-[15px] font-sans text-[14.5px] text-[#062f58] placeholder:text-[#64748b] shadow-[0_1px_2px_rgba(6,47,88,0.04)] transition-all focus:border-[#0a5b91] focus:bg-white focus:outline-none focus:ring-3 focus:ring-[#74d0ea]/45"
           />
         </div>
@@ -223,11 +209,7 @@ export function RegisterForm() {
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder={
-                accountType === "staff"
-                  ? "director@mccfuneral.ph"
-                  : "family@example.com"
-              }
+              placeholder="family@example.com"
               className="h-[46px] w-full rounded-[10px] border border-[#0a5b91]/25 bg-white/95 px-[15px] font-sans text-[14.5px] text-[#062f58] placeholder:text-[#64748b] shadow-[0_1px_2px_rgba(6,47,88,0.04)] transition-all focus:border-[#0a5b91] focus:bg-white focus:outline-none focus:ring-3 focus:ring-[#74d0ea]/45"
             />
           </div>
@@ -277,38 +259,7 @@ export function RegisterForm() {
               aria-pressed={showPassword}
               className="absolute top-1/2 right-2.5 inline-flex size-[32px] -translate-y-1/2 cursor-pointer items-center justify-center rounded-[8px] text-[#0a5b91] transition-colors hover:bg-[#a0dbf3]/30 hover:text-[#062f58]"
             >
-              {showPassword ? (
-                <svg
-                  aria-hidden="true"
-                  width="17"
-                  height="17"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
-                  <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
-                  <line x1="2" x2="22" y1="2" y2="22" />
-                </svg>
-              ) : (
-                <svg
-                  aria-hidden="true"
-                  width="17"
-                  height="17"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
-                  <circle cx="12" cy="12" r="3" />
-                </svg>
-              )}
+              {showPassword ? "Hide" : "Show"}
             </button>
           </div>
 
@@ -332,7 +283,7 @@ export function RegisterForm() {
               );
             })}
           </div>
-          <p className="font-sans text-[12.5px] font-medium text-[#309a62]">
+          <p className="font-sans text-[12.5px] font-medium text-[#0a5b91]">
             {strength.label}
           </p>
         </div>
@@ -353,18 +304,7 @@ export function RegisterForm() {
                 : "border-[#94a3b8] bg-white text-transparent"
             }`}
           >
-            <svg
-              width="11"
-              height="11"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="3.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M20 6 9 17l-5-5" />
-            </svg>
+            ✓
           </span>
           <span className="font-sans text-[13px] leading-[1.5] text-[#475569]">
             I agree to EternaCare’s Terms of Service and consent to data
@@ -381,28 +321,20 @@ export function RegisterForm() {
             role="status"
             className={`rounded-[10px] px-[14px] py-[11px] font-sans text-[13.5px] leading-[1.5] ${
               notice.type === "success"
-                ? "border border-[#309a62]/45 bg-white/90 text-[#062f58]"
-                : "border border-red-300 bg-red-50 text-red-800"
+                ? "border border-[#309a62]/45 bg-[#309a62]/10 text-[#062f58]"
+                : "border border-[#062f58]/40 bg-[#a0dbf3]/25 font-medium text-[#062f58]"
             }`}
           >
-            <p>{notice.text}</p>
-            {notice.type === "success" && accountType === "family" && (
-              <Link
-                href="/portal"
-                className="mt-2 inline-block font-semibold text-[#0a5b91] hover:text-[#062f58] hover:underline"
-              >
-                Continue to Family Portal
-              </Link>
-            )}
+            {notice.text}
           </div>
         )}
 
-        {/* Primary Solid CTA (no gradient) */}
         <button
           type="submit"
-          className="mt-1 inline-flex h-[48px] w-full cursor-pointer items-center justify-center rounded-[10px] bg-[#062f58] px-6 font-sans text-[15px] font-semibold text-white shadow-[0_8px_20px_rgba(6,47,88,0.18)] transition-colors hover:bg-[#0a5b91] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a5b91]"
+          disabled={submitting}
+          className="mt-1 inline-flex h-[48px] w-full cursor-pointer items-center justify-center rounded-[10px] bg-[#062f58] px-6 font-sans text-[15px] font-semibold text-white shadow-[0_8px_20px_rgba(6,47,88,0.18)] transition-colors hover:bg-[#0a5b91] disabled:cursor-wait disabled:opacity-70"
         >
-          Create EternaCare account
+          {submitting ? "Creating MySQL Account..." : "Create EternaCare Account"}
         </button>
       </form>
 

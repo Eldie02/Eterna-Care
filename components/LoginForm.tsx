@@ -9,27 +9,27 @@ type PortalRole = "staff" | "family";
 const STAFF_WORKSPACES = [
   {
     code: "ACT-02",
-    label: "ACT-02 — Funeral Operations (CSR, Director & Inventory)",
+    label: "ACT-02 — Funeral Operations (CSR & Funeral Director)",
     href: "/workspace/operations",
-    placeholderEmail: "director@mccfuneral.ph",
+    demoEmail: "director@mccfuneral.ph",
   },
   {
     code: "ACT-03",
-    label: "ACT-03 — Accountant & Cashier (POS, Receipts & Xero)",
+    label: "ACT-03 — Finance & Cashier (POS, Receipts & Reports)",
     href: "/workspace/finance",
-    placeholderEmail: "cashier@mccfuneral.ph",
+    demoEmail: "cashier@mccfuneral.ph",
   },
   {
     code: "ACT-04",
-    label: "ACT-04 — General Manager & System Admin (KPIs, POs, RBAC)",
-    href: "/workspace/admin",
-    placeholderEmail: "gm@mccfuneral.ph",
+    label: "ACT-04 — Inventory & Procurement (Stock, Suppliers & POs)",
+    href: "/workspace/inventory",
+    demoEmail: "inventory@mccfuneral.ph",
   },
   {
     code: "ACT-05",
-    label: "ACT-05 — External Partners & Cloud Gateways",
-    href: "/workspace/integrations",
-    placeholderEmail: "integrations@mccfuneral.ph",
+    label: "ACT-05 — Admin & Integrations Console (RBAC, Audit & Gateways)",
+    href: "/workspace/admin",
+    demoEmail: "gm@mccfuneral.ph",
   },
 ] as const;
 
@@ -37,10 +37,11 @@ export function LoginForm() {
   const router = useRouter();
   const [role, setRole] = useState<PortalRole>("staff");
   const [staffHref, setStaffHref] = useState<string>(STAFF_WORKSPACES[0].href);
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [email, setEmail] = useState("director@mccfuneral.ph");
+  const [password, setPassword] = useState("EternaCare@2026");
   const [showPassword, setShowPassword] = useState(false);
   const [keepSignedIn, setKeepSignedIn] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState<{
     type: "success" | "info" | "error";
     text: string;
@@ -49,7 +50,21 @@ export function LoginForm() {
   const selectedStaff =
     STAFF_WORKSPACES.find((w) => w.href === staffHref) ?? STAFF_WORKSPACES[0];
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  function applyQuickDemoRole(nextRole: PortalRole, targetHref?: string) {
+    setRole(nextRole);
+    setNotice(null);
+    setPassword("EternaCare@2026");
+    if (nextRole === "family") {
+      setEmail("maria.santos@example.com");
+      return;
+    }
+    const ws =
+      STAFF_WORKSPACES.find((w) => w.href === targetHref) ?? STAFF_WORKSPACES[0];
+    setStaffHref(ws.href);
+    setEmail(ws.demoEmail);
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!email.trim() || !password) {
       setNotice({
@@ -59,18 +74,48 @@ export function LoginForm() {
       return;
     }
 
-    if (role === "family") {
-      router.push("/portal");
-      return;
-    }
+    setSubmitting(true);
+    setNotice(null);
 
-    router.push(selectedStaff.href);
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: email.trim(), password }),
+      });
+      const data = (await res.json()) as {
+        ok: boolean;
+        error?: string;
+        redirectTo?: string;
+      };
+
+      if (!res.ok || !data.ok) {
+        setNotice({
+          type: "error",
+          text: data.error || "Sign-in failed. Please check your credentials.",
+        });
+        setSubmitting(false);
+        return;
+      }
+
+      const params = new URLSearchParams(window.location.search);
+      const nextParam = params.get("next");
+      const destination = nextParam || data.redirectTo || "/portal";
+      router.push(destination);
+      router.refresh();
+    } catch {
+      setNotice({
+        type: "error",
+        text: "Unable to connect to EternaCare MySQL server. Verify XAMPP MySQL is running.",
+      });
+      setSubmitting(false);
+    }
   }
 
   function handleForgotPassword() {
     setNotice({
       type: "info",
-      text: "Password recovery is in static preview mode. Reach the 24/7 Mati Desk at care@eternacare.ph or +63 917 000 0000.",
+      text: "Reach the 24/7 Mati City System Administrator at care@eternacare.ph or +63 917 000 0000 for identity-verified credential reset.",
     });
   }
 
@@ -82,7 +127,7 @@ export function LoginForm() {
 
       <p className="mt-[8px] font-sans text-[14.5px] leading-[1.55] text-[#475569]">
         {role === "staff"
-          ? "Access chapels, P.D. 856 compliance, receipts, and inventory (ACT-02 / ACT-03 / ACT-04)."
+          ? "Access chapels, P.D. 856 compliance, receipts, inventory, and integrations (ACT-02 to ACT-05)."
           : "Track your loved one’s viewing schedule, P.D. 856 status, and pre-need receipts (ACT-01)."}
       </p>
 
@@ -90,16 +135,13 @@ export function LoginForm() {
       <div
         role="tablist"
         aria-label="Portal access type"
-        className="mt-[24px] grid grid-cols-2 rounded-[12px] border border-[#a0dbf3]/90 bg-white/65 p-[5px] backdrop-blur-xs"
+        className="mt-[22px] grid grid-cols-2 rounded-[12px] border border-[#a0dbf3]/90 bg-white/65 p-[5px] backdrop-blur-xs"
       >
         <button
           type="button"
           role="tab"
           aria-selected={role === "staff"}
-          onClick={() => {
-            setRole("staff");
-            setNotice(null);
-          }}
+          onClick={() => applyQuickDemoRole("staff", staffHref)}
           className={`h-[37px] cursor-pointer rounded-[8px] font-sans text-[13.5px] font-semibold transition-all ${
             role === "staff"
               ? "bg-[#062f58] text-white shadow-[0_2px_8px_rgba(6,47,88,0.16)]"
@@ -112,10 +154,7 @@ export function LoginForm() {
           type="button"
           role="tab"
           aria-selected={role === "family"}
-          onClick={() => {
-            setRole("family");
-            setNotice(null);
-          }}
+          onClick={() => applyQuickDemoRole("family")}
           className={`h-[37px] cursor-pointer rounded-[8px] font-sans text-[13.5px] font-semibold transition-all ${
             role === "family"
               ? "bg-[#062f58] text-white shadow-[0_2px_8px_rgba(6,47,88,0.16)]"
@@ -129,7 +168,7 @@ export function LoginForm() {
       <form
         onSubmit={handleSubmit}
         noValidate
-        className="mt-[22px] flex flex-col gap-[16px]"
+        className="mt-[20px] flex flex-col gap-[15px]"
       >
         {/* Staff Workspace Role Selector (ACT-02 to ACT-05) */}
         {role === "staff" && (
@@ -138,13 +177,13 @@ export function LoginForm() {
               htmlFor="login-staff-role"
               className="font-sans text-[13.5px] font-semibold text-[#062f58]"
             >
-              Staff workspace role
+              Staff workspace role (auto-fills seeded MySQL account)
             </label>
             <select
               id="login-staff-role"
               value={staffHref}
-              onChange={(e) => setStaffHref(e.target.value)}
-              className="h-[46px] w-full rounded-[10px] border border-[#0a5b91]/25 bg-white/95 px-[14px] font-sans text-[14px] font-medium text-[#062f58] shadow-[0_1px_2px_rgba(6,47,88,0.04)] transition-all focus:border-[#0a5b91] focus:bg-white focus:outline-none focus:ring-3 focus:ring-[#74d0ea]/45"
+              onChange={(e) => applyQuickDemoRole("staff", e.target.value)}
+              className="h-[46px] w-full rounded-[10px] border border-[#0a5b91]/25 bg-white/95 px-[14px] font-sans text-[13.5px] font-medium text-[#062f58] shadow-[0_1px_2px_rgba(6,47,88,0.04)] transition-all focus:border-[#0a5b91] focus:bg-white focus:outline-none focus:ring-3 focus:ring-[#74d0ea]/45"
             >
               {STAFF_WORKSPACES.map((w) => (
                 <option key={w.code} value={w.href}>
@@ -172,8 +211,8 @@ export function LoginForm() {
             onChange={(e) => setEmail(e.target.value)}
             placeholder={
               role === "staff"
-                ? selectedStaff.placeholderEmail
-                : "family@example.com"
+                ? selectedStaff.demoEmail
+                : "maria.santos@example.com"
             }
             className="h-[46px] w-full rounded-[10px] border border-[#0a5b91]/25 bg-white/95 px-[15px] font-sans text-[14.5px] text-[#062f58] placeholder:text-[#64748b] shadow-[0_1px_2px_rgba(6,47,88,0.04)] transition-all focus:border-[#0a5b91] focus:bg-white focus:outline-none focus:ring-3 focus:ring-[#74d0ea]/45"
           />
@@ -280,7 +319,7 @@ export function LoginForm() {
             </svg>
           </span>
           <span className="font-sans text-[13.5px] text-[#475569]">
-            Keep me signed in on this trusted workstation for 12 hours
+            Keep me signed in via encrypted HttpOnly session ({role === "family" ? "24h" : "12h"})
           </span>
         </label>
 
@@ -289,9 +328,9 @@ export function LoginForm() {
             role="status"
             className={`rounded-[10px] px-[14px] py-[11px] font-sans text-[13.5px] leading-[1.5] ${
               notice.type === "success"
-                ? "border border-[#309a62]/45 bg-white/90 text-[#062f58]"
+                ? "border border-[#309a62]/45 bg-[#309a62]/10 text-[#062f58]"
                 : notice.type === "error"
-                  ? "border border-red-300 bg-red-50 text-red-800"
+                  ? "border border-[#062f58]/40 bg-[#a0dbf3]/25 font-medium text-[#062f58]"
                   : "border border-[#74d0ea] bg-white/90 text-[#062f58]"
             }`}
           >
@@ -299,32 +338,49 @@ export function LoginForm() {
           </div>
         )}
 
-        {/* Primary Solid CTA (no gradient) */}
+        {/* Primary Solid CTA */}
         <button
           type="submit"
-          className="mt-1 inline-flex h-[48px] w-full cursor-pointer items-center justify-center rounded-[10px] bg-[#062f58] px-6 font-sans text-[15px] font-semibold text-white shadow-[0_8px_20px_rgba(6,47,88,0.18)] transition-colors hover:bg-[#0a5b91] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a5b91]"
+          disabled={submitting}
+          className="mt-1 inline-flex h-[48px] w-full cursor-pointer items-center justify-center rounded-[10px] bg-[#062f58] px-6 font-sans text-[15px] font-semibold text-white shadow-[0_8px_20px_rgba(6,47,88,0.18)] transition-colors hover:bg-[#0a5b91] disabled:cursor-wait disabled:opacity-70"
         >
-          Sign in to EternaCare
+          {submitting ? "Verifying MySQL Session..." : "Sign in to EternaCare"}
         </button>
 
-        {/* Secondary Solid-Border Button */}
-        <Link
-          href={role === "family" ? "/portal" : selectedStaff.href}
-          className="inline-flex h-[46px] w-full items-center justify-center rounded-[10px] border border-[#0a5b91]/25 bg-white/85 px-6 font-sans text-[14.5px] font-medium text-[#062f58] transition-colors hover:border-[#0a5b91] hover:bg-white"
-        >
-          {role === "family"
-            ? "Preview Family Portal directly"
-            : `Preview ${selectedStaff.code} workspace directly`}
-        </Link>
+        {/* Quick Demo Credential Strip */}
+        <div className="rounded-[12px] border border-[#a0dbf3]/80 bg-white/85 p-3 font-sans text-[12px] text-[#475569]">
+          <p className="font-semibold text-[#062f58]">
+            Quick Defense Accounts (Password: <code className="font-mono text-[#0a5b91]">EternaCare@2026</code>)
+          </p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => applyQuickDemoRole("family")}
+              className="cursor-pointer rounded-md border border-[#a0dbf3] bg-[#a0dbf3]/20 px-2 py-1 font-semibold text-[#062f58] hover:bg-[#a0dbf3]/40"
+            >
+              ACT-01 Family
+            </button>
+            {STAFF_WORKSPACES.map((ws) => (
+              <button
+                key={ws.code}
+                type="button"
+                onClick={() => applyQuickDemoRole("staff", ws.href)}
+                className="cursor-pointer rounded-md border border-[#a0dbf3] bg-white px-2 py-1 font-semibold text-[#0a5b91] hover:bg-[#a0dbf3]/25"
+              >
+                {ws.code}
+              </button>
+            ))}
+          </div>
+        </div>
       </form>
 
-      <p className="mt-[24px] text-center font-sans text-[13.5px] text-[#475569]">
+      <p className="mt-[20px] text-center font-sans text-[13.5px] text-[#475569]">
         New to EternaCare?{" "}
         <Link
           href="/register"
           className="font-semibold text-[#0a5b91] transition-colors hover:text-[#062f58] hover:underline"
         >
-          Create an account
+          Create a Family Portal account
         </Link>
       </p>
     </div>

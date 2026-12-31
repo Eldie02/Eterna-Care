@@ -36,3 +36,35 @@ body {
   color: var(--ink-primary);
   font-family: var(--font-inter), "Inter", Arial, Helvetica, sans-serif;
 }
+
+/* ==========================================================================
+   80mm Thermal Official Receipt & A4 Report Print Stylesheets
+   ========================================================================== */
+@media print {
+  body.printing-80mm-receipt * {
+    visibility: hidden !important;
+  }
+
+  body.printing-80mm-receipt .eternacare-80mm-slip,
+  body.printing-80mm-receipt .eternacare-80mm-slip * {
+    visibility: visible !important;
+  }
+
+  body.printing-80mm-receipt .eternacare-80mm-slip {
+    position: fixed !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 80mm !important;
+    max-width: 80mm !important;
+    margin: 0 !important;
+    padding: 4mm !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #062f58 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+}

@@ -1,450 +1,515 @@
 "use client";
 
-import { FormEvent, useMemo, useState } from "react";
-import {
-  INITIAL_TRANSACTIONS,
-  MONTHLY_REVENUE_SERIES,
-  formatPhp,
-  type PaymentTransaction,
-} from "@/lib/workspace-data";
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { PrintableReceiptModal } from "@/components/shared/PrintableReceiptModal";
+import { emitDatabaseSync, useDatabaseSync } from "@/lib/utils/client-sync";
+import type {
+  CustomerRecord,
+  FuneralCaseRecord,
+  OfficialReceiptRecord,
+  PaymentChannel,
+  PaymentRecord,
+  PreNeedContractRecord,
+} from "@/types/domain";
 
-type FinanceTab = "pos" | "ledger" | "xero";
+type FinanceTab = "pos" | "ledger" | "reports";
+
+interface AgingRow {
+  accountType: string;
+  referenceNumber: string;
+  customerName: string;
+  planOrPackage: string;
+  totalAmount: number;
+  amountPaid: number;
+  outstandingBalance: number;
+  agingBucket: string;
+  daysPastReference: number;
+}
+
+const CHANNELS: readonly PaymentChannel[] = [
+  "CASH",
+  "CHECK",
+  "QR_PH",
+  "GCASH",
+  "MAYA",
+  "CARD",
+];
+
+function fmtPhp(val: number): string {
+  return `₱${val.toLocaleString("en-PH", { minimumFractionDigits: 2 })}`;
+}
 
 export function FinanceDashboard() {
   const [activeTab, setActiveTab] = useState<FinanceTab>("pos");
-  const [transactions, setTransactions] = useState<PaymentTransaction[]>([
-    ...INITIAL_TRANSACTIONS,
-  ]);
-  const [channelFilter, setChannelFilter] = useState<string>("All");
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [notice, setNotice] = useState<string | null>(null);
 
-  // Walk-In POS Form state
-  const [payerName, setPayerName] = useState("Teresa Villanueva");
-  const [refCode, setRefCode] = useState("EC-SVC-2026-0043");
-  const [description, setDescription] = useState(
-    "Standard Dignity Package — Initial Deposit"
+  const [payments, setPayments] = useState<PaymentRecord[]>([]);
+  const [customers, setCustomers] = useState<CustomerRecord[]>([]);
+  const [cases, setCases] = useState<FuneralCaseRecord[]>([]);
+  const [contracts, setContracts] = useState<PreNeedContractRecord[]>([]);
+  const [agingRows, setAgingRows] = useState<AgingRow[]>([]);
+  const [totalReceivables, setTotalReceivables] = useState(0);
+  const [activeReceipt, setActiveReceipt] = useState<OfficialReceiptRecord | null>(null);
+
+  // POS Form
+  const [posCustomerId, setPosCustomerId] = useState("");
+  const [posLink, setPosLink] = useState("");
+  const [posPayer, setPosPayer] = useState("");
+  const [posParticulars, setPosParticulars] = useState("Funeral Service Walk-In Payment");
+  const [posChannel, setPosChannel] = useState<PaymentChannel>("CASH");
+  const [posAmount, setPosAmount] = useState("22500");
+
+  // Ledger & Report Filters
+  const [channelFilter, setChannelFilter] = useState<string>("ALL");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+
+  const loadFinance = useCallback(async () => {
+    try {
+      const qs = new URLSearchParams();
+      if (startDate) qs.set("startDate", startDate);
+      if (endDate) qs.set("endDate", endDate);
+      const qStr = qs.toString() ? `?${qs.toString()}` : "";
+
+      const [pRes, cuRes, fcRes, pnRes, agRes] = await Promise.all([
+        fetch(`/api/payments${qStr}`, { cache: "no-store" }),
+        fetch("/api/customers", { cache: "no-store" }),
+        fetch("/api/funeral-cases", { cache: "no-store" }),
+        fetch("/api/pre-need", { cache: "no-store" }),
+        fetch("/api/reports/aging", { cache: "no-store" }),
+      ]);
+
+      if (pRes.ok) {
+        const d = (await pRes.json()) as { payments: PaymentRecord[] };
+        setPayments(d.payments || []);
+      }
+      if (cuRes.ok) {
+        const d = (await cuRes.json()) as { customers: CustomerRecord[] };
+        setCustomers(d.customers || []);
+        if (d.customers?.length) {
+          setPosCustomerId((p) => p || String(d.customers[0].customerId));
+          setPosPayer((p) => p || d.customers[0].fullName);
+        }
+      }
+      if (fcRes.ok) {
+        const d = (await fcRes.json()) as { cases: FuneralCaseRecord[] };
+        setCases(d.cases || []);
+      }
+      if (pnRes.ok) {
+        const d = (await pnRes.json()) as { contracts: PreNeedContractRecord[] };
+        setContracts(d.contracts || []);
+      }
+      if (agRes.ok) {
+        const d = (await agRes.json()) as {
+          summary: { totalReceivables: number };
+          rows: AgingRow[];
+        };
+        setAgingRows(d.rows || []);
+        setTotalReceivables(d.summary?.totalReceivables ?? 0);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [startDate, endDate]);
+
+  useEffect(() => {
+    void loadFinance();
+  }, [loadFinance]);
+
+  useDatabaseSync(loadFinance);
+
+  const verifiedPayments = useMemo(
+    () => payments.filter((p) => p.verificationStatus === "VERIFIED"),
+    [payments]
   );
-  const [channel, setChannel] = useState<PaymentTransaction["channel"]>("Cash");
-  const [amountStr, setAmountStr] = useState("22500");
-
-  const nextReceiptSeq = 10483 + (transactions.length - INITIAL_TRANSACTIONS.length);
-  const nextReceiptNo = `EC-OR-2026-${nextReceiptSeq}`;
-  const parsedAmount = Number(amountStr) || 0;
 
   const totalCollected = useMemo(
-    () => transactions.reduce((sum, tx) => sum + tx.amount, 0),
-    [transactions]
+    () => verifiedPayments.reduce((sum, p) => sum + p.amount, 0),
+    [verifiedPayments]
   );
-  const pendingXeroCount = transactions.filter(
-    (t) => t.xeroStatus === "Pending Sync"
-  ).length;
-  const hmacVerifiedCount = transactions.filter((t) => t.hmacVerified).length;
 
-  const filteredTx = useMemo(() => {
-    if (channelFilter === "All") return transactions;
-    return transactions.filter((tx) => tx.channel === channelFilter);
-  }, [transactions, channelFilter]);
+  const pendingXeroCount = useMemo(
+    () =>
+      verifiedPayments.filter((p) => p.xeroSyncStatus === "PENDING").length,
+    [verifiedPayments]
+  );
 
-  function handleRecordWalkIn(e: FormEvent) {
+  const filteredPayments = useMemo(() => {
+    if (channelFilter === "ALL") return payments;
+    return payments.filter((p) => p.paymentChannel === channelFilter);
+  }, [payments, channelFilter]);
+
+  async function handleRecordWalkIn(e: FormEvent) {
     e.preventDefault();
-    if (!payerName.trim() || parsedAmount <= 0) return;
+    setNotice(null);
+    let caseId: number | null = null;
+    let contractId: number | null = null;
+    if (posLink.startsWith("case:")) caseId = Number(posLink.slice(5));
+    if (posLink.startsWith("contract:")) contractId = Number(posLink.slice(9));
 
-    const newTx: PaymentTransaction = {
-      id: `TX-${nextReceiptSeq}`,
-      receiptNo: nextReceiptNo,
-      caseOrContract: refCode,
-      payerName: payerName.trim(),
-      description: description.trim() || "Funeral Service Payment",
-      channel,
-      amount: parsedAmount,
-      timestamp: "30 Dec 2026 · Just now",
-      hmacVerified: channel !== "Cash" && channel !== "Check",
-      xeroStatus: "Pending Sync",
+    const res = await fetch("/api/payments", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mode: "DIRECT_POS",
+        customerId: Number(posCustomerId),
+        caseId,
+        contractId,
+        payerName: posPayer,
+        particulars: posParticulars,
+        paymentChannel: posChannel,
+        amount: Number(posAmount),
+      }),
+    });
+    const d = (await res.json()) as {
+      ok: boolean;
+      error?: string;
+      receipt?: OfficialReceiptRecord;
     };
+    if (!res.ok || !d.ok || !d.receipt) {
+      setNotice(d.error || "Failed to post walk-in POS payment.");
+      return;
+    }
 
-    setTransactions((prev) => [newTx, ...prev]);
-    setStatusMessage(
-      `Official Receipt ${newTx.receiptNo} issued for ${newTx.payerName} (${formatPhp(newTx.amount)} via ${newTx.channel}). Queued for 80mm thermal printer & Xero journal sync.`
+    setActiveReceipt(d.receipt);
+    setNotice(
+      `Issued Official Receipt ${d.receipt.receiptNumber} (${fmtPhp(d.receipt.amount)} via ${d.receipt.paymentChannel}).`
     );
+    emitDatabaseSync("payments");
+    await loadFinance();
   }
 
-  function handleSyncXero() {
-    if (pendingXeroCount === 0) return;
-    let seq = 9413;
-    setTransactions((prev) =>
-      prev.map((tx) =>
-        tx.xeroStatus === "Pending Sync"
-          ? { ...tx, xeroStatus: "Synced", xeroJournalId: `XRO-JRN-${seq++}` }
-          : tx
-      )
-    );
-    setStatusMessage(
-      `Successfully posted ${pendingXeroCount} pending payment journal(s) to Xero Accounting v2.0 (MCC Funeral Corp — Mati City tenant).`
-    );
+  async function handleOpenReceipt(receiptIdOrNo: number | string) {
+    const res = await fetch(`/api/receipts/${encodeURIComponent(String(receiptIdOrNo))}`, {
+      cache: "no-store",
+    });
+    if (res.ok) {
+      const d = (await res.json()) as { receipt: OfficialReceiptRecord };
+      setActiveReceipt(d.receipt);
+    }
   }
 
-  // Compute max monthly total for clean SVG chart scaling
-  const chartMax = Math.max(
-    ...MONTHLY_REVENUE_SERIES.map((d) =>
-      Math.max(d.atNeed + d.preNeed + d.memorials, d.target)
-    )
-  );
-  const decPoint = MONTHLY_REVENUE_SERIES[MONTHLY_REVENUE_SERIES.length - 1];
-  const decTotal = decPoint.atNeed + decPoint.preNeed + decPoint.memorials;
+  async function handleVerifyOrVoid(paymentId: number, status: "VERIFIED" | "VOIDED") {
+    const res = await fetch(`/api/payments/${paymentId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ verificationStatus: status }),
+    });
+    if (res.ok) {
+      setNotice(`Payment #${paymentId} marked as ${status}.`);
+      emitDatabaseSync("payments");
+      await loadFinance();
+    }
+  }
+
+  async function handleSyncXero() {
+    const res = await fetch("/api/payments/sync-xero", { method: "POST" });
+    const d = (await res.json()) as { ok: boolean; syncedCount?: number };
+    if (res.ok && d.ok) {
+      setNotice(
+        `Simulated Xero v2.0 journal batch posted for ${d.syncedCount} verified payment(s).`
+      );
+      emitDatabaseSync("payments");
+      await loadFinance();
+    }
+  }
+
+  const reportQuery = new URLSearchParams();
+  if (startDate) reportQuery.set("startDate", startDate);
+  if (endDate) reportQuery.set("endDate", endDate);
+  reportQuery.set("format", "csv");
 
   return (
     <div className="flex flex-col gap-6">
       {/* KPI Cards */}
-      <section aria-label="Finance key metrics" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="rounded-[16px] border border-[#a0dbf3]/80 bg-white p-5 shadow-[0_6px_20px_rgba(6,47,88,0.04)]">
-          <p className="font-sans text-[12px] font-semibold text-[#0a5b91]">
-            RECENT COLLECTIONS
+      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="rounded-[16px] border border-[#a0dbf3]/80 bg-white p-5">
+          <p className="font-sans text-[12px] font-semibold text-[#0a5b91]">VERIFIED COLLECTIONS</p>
+          <p className="mt-2 font-serif text-[28px] font-semibold tabular-nums text-[#062f58]">
+            {fmtPhp(totalCollected)}
           </p>
-          <p className="mt-2 font-serif text-[28px] font-semibold leading-none tabular-nums text-[#062f58]">
-            {formatPhp(totalCollected)}
-          </p>
-          <p className="mt-2 font-sans text-[12.5px] font-medium text-[#309a62]">
-            {transactions.length} Official Receipts logged
+          <p className="mt-1 font-sans text-[12px] text-[#309a62]">
+            {verifiedPayments.length} verified receipts
           </p>
         </div>
-
-        <div className="rounded-[16px] border border-[#a0dbf3]/80 bg-white p-5 shadow-[0_6px_20px_rgba(6,47,88,0.04)]">
-          <p className="font-sans text-[12px] font-semibold text-[#0a5b91]">
-            NEXT OR SEQUENCE
+        <div className="rounded-[16px] border border-[#a0dbf3]/80 bg-white p-5">
+          <p className="font-sans text-[12px] font-semibold text-[#0a5b91]">OUTSTANDING RECEIVABLES</p>
+          <p className="mt-2 font-serif text-[28px] font-semibold tabular-nums text-[#0a5b91]">
+            {fmtPhp(totalReceivables)}
           </p>
-          <p className="mt-2 font-mono text-[22px] font-bold leading-none text-[#062f58]">
-            {nextReceiptNo}
-          </p>
-          <p className="mt-2 font-sans text-[12.5px] text-[#475569]">
-            80mm Thermal Printer Ready
+          <p className="mt-1 font-sans text-[12px] text-[#475569]">
+            {agingRows.length} active receivable accounts
           </p>
         </div>
-
-        <div className="rounded-[16px] border border-[#a0dbf3]/80 bg-white p-5 shadow-[0_6px_20px_rgba(6,47,88,0.04)]">
-          <p className="font-sans text-[12px] font-semibold text-[#0a5b91]">
-            PAYMONGO HMAC VERIFIED
-          </p>
-          <p className="mt-2 font-serif text-[28px] font-semibold leading-none tabular-nums text-[#062f58]">
-            {hmacVerifiedCount}
-          </p>
-          <p className="mt-2 font-sans text-[12.5px] text-[#475569]">
-            QR Ph, GCash &amp; Maya settlements
-          </p>
-        </div>
-
-        <div className="rounded-[16px] border border-[#a0dbf3]/80 bg-white p-5 shadow-[0_6px_20px_rgba(6,47,88,0.04)]">
-          <p className="font-sans text-[12px] font-semibold text-[#0a5b91]">
-            XERO SYNC QUEUE
-          </p>
-          <p className="mt-2 font-serif text-[28px] font-semibold leading-none tabular-nums text-[#062f58]">
+        <div className="rounded-[16px] border border-[#a0dbf3]/80 bg-white p-5">
+          <p className="font-sans text-[12px] font-semibold text-[#0a5b91]">PENDING XERO JOURNALS</p>
+          <p className="mt-2 font-serif text-[28px] font-semibold tabular-nums text-[#062f58]">
             {pendingXeroCount}
           </p>
-          <p className="mt-2 font-sans text-[12.5px] text-[#0a5b91]">
-            {pendingXeroCount === 0
-              ? "All journals reconciled ✓"
-              : "Pending journal posting"}
+          <p className="mt-1 font-sans text-[12px] text-[#475569]">Simulated OAuth 2.0 batch</p>
+        </div>
+        <div className="rounded-[16px] border border-[#a0dbf3]/80 bg-white p-5">
+          <p className="font-sans text-[12px] font-semibold text-[#0a5b91]">HMAC-VERIFIED GATEWAY</p>
+          <p className="mt-2 font-serif text-[28px] font-semibold tabular-nums text-[#309a62]">
+            {payments.filter((p) => p.hmacVerified).length}
           </p>
+          <p className="mt-1 font-sans text-[12px] text-[#475569]">QR Ph / GCash / Maya / Card</p>
         </div>
       </section>
 
-      {/* Tabs + Quick Sync Action */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div
-          role="tablist"
-          aria-label="Finance modules"
-          className="inline-flex flex-wrap gap-1.5 rounded-[12px] border border-[#a0dbf3]/85 bg-white p-1.5"
-        >
-          {(
-            [
-              { id: "pos", label: "Walk-In POS & 80mm Receipt" },
-              { id: "ledger", label: "Settlements & OR Ledger" },
-              { id: "xero", label: "Xero Sync & Revenue Chart" },
-            ] as const
-          ).map((tab) => {
-            const selected = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                onClick={() => setActiveTab(tab.id)}
-                className={`cursor-pointer rounded-[9px] px-4 py-2 font-sans text-[13.5px] font-semibold transition-colors ${
-                  selected
-                    ? "bg-[#062f58] text-white"
-                    : "text-[#475569] hover:bg-[#a0dbf3]/20 hover:text-[#062f58]"
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-
-        <button
-          type="button"
-          onClick={handleSyncXero}
-          disabled={pendingXeroCount === 0}
-          className={`inline-flex h-[42px] items-center gap-2 rounded-[10px] px-4 font-sans text-[13.5px] font-semibold transition-colors ${
-            pendingXeroCount > 0
-              ? "cursor-pointer bg-[#309a62] text-white hover:bg-[#062f58]"
-              : "cursor-not-allowed bg-[#a0dbf3]/35 text-[#475569]"
-          }`}
-        >
-          Sync Pending to Xero ({pendingXeroCount})
-        </button>
-      </div>
-
-      {statusMessage && (
+      {notice && (
         <div
           role="status"
-          className="flex items-start justify-between gap-3 rounded-[14px] border border-[#309a62]/45 bg-[#309a62]/10 px-4 py-3 font-sans text-[13.5px] text-[#062f58]"
+          className="no-print flex items-center justify-between rounded-[12px] border border-[#309a62]/45 bg-[#309a62]/10 px-4 py-3 font-sans text-[13.5px] font-medium text-[#062f58]"
         >
-          <p className="font-medium">{statusMessage}</p>
-          <button
-            type="button"
-            onClick={() => setStatusMessage(null)}
-            className="shrink-0 cursor-pointer text-[12px] font-semibold text-[#0a5b91] hover:underline"
-          >
-            Dismiss
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice(null)} className="cursor-pointer font-bold">
+            ✕
           </button>
         </div>
       )}
 
-      {/* TAB 1: Walk-In POS & 80mm Receipt */}
-      {activeTab === "pos" && (
-        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[1.25fr_1fr]">
-          <section className="rounded-[18px] border border-[#a0dbf3]/80 bg-white p-6 shadow-[0_8px_24px_rgba(6,47,88,0.04)]">
-            <h2 className="font-serif text-[22px] font-semibold text-[#062f58]">
-              Record Walk-In / Counter Payment
-            </h2>
-            <p className="mt-1 font-sans text-[13px] text-[#475569]">
-              Issues a sequential Official Receipt and previews the 80mm thermal slip in real time.
-            </p>
+      {/* Tabs */}
+      <div className="no-print flex flex-wrap gap-2 rounded-[14px] border border-[#a0dbf3]/80 bg-white p-2">
+        {(
+          [
+            { id: "pos", label: "Walk-In Cashier POS" },
+            { id: "ledger", label: `Payments & Xero Ledger (${payments.length})` },
+            { id: "reports", label: "Sales & Receivable Aging Reports" },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setActiveTab(t.id)}
+            className={`cursor-pointer rounded-[10px] px-4 py-2 font-sans text-[13px] font-semibold ${
+              activeTab === t.id
+                ? "bg-[#062f58] text-white"
+                : "text-[#062f58] hover:bg-[#a0dbf3]/25"
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
 
-            <form onSubmit={handleRecordWalkIn} className="mt-5 flex flex-col gap-4">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div className="flex flex-col gap-1.5">
-                  <label htmlFor="pos-payer" className="font-sans text-[13px] font-semibold text-[#062f58]">
-                    Payer / Family Representative
-                  </label>
-                  <input
-                    id="pos-payer"
-                    required
-                    value={payerName}
-                    onChange={(e) => setPayerName(e.target.value)}
-                    className="h-[44px] rounded-[10px] border border-[#a0dbf3] px-3.5 font-sans text-[14px] text-[#062f58] focus:border-[#0a5b91] focus:outline-none"
-                  />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <label htmlFor="pos-ref" className="font-sans text-[13px] font-semibold text-[#062f58]">
-                    Case or Pre-Need Contract
-                  </label>
-                  <select
-                    id="pos-ref"
-                    value={refCode}
-                    onChange={(e) => setRefCode(e.target.value)}
-                    className="h-[44px] rounded-[10px] border border-[#a0dbf3] bg-white px-3 font-mono text-[13px] text-[#062f58]"
-                  >
-                    <option value="EC-SVC-2026-0043">EC-SVC-2026-0043 (Villanueva)</option>
-                    <option value="EC-SVC-2026-0044">EC-SVC-2026-0044 (Reyes)</option>
-                    <option value="IC-PN-2026-8821">IC-PN-2026-8821 (Santos Pre-Need)</option>
-                    <option value="IC-PN-2026-7904">IC-PN-2026-7904 (Flores Pre-Need)</option>
-                  </select>
-                </div>
-              </div>
+      {loading && <div className="h-[220px] animate-pulse rounded-[16px] bg-[#a0dbf3]/20" />}
 
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="pos-desc" className="font-sans text-[13px] font-semibold text-[#062f58]">
-                  Payment Particulars
-                </label>
-                <input
-                  id="pos-desc"
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  className="h-[44px] rounded-[10px] border border-[#a0dbf3] px-3.5 font-sans text-[14px] text-[#062f58] focus:border-[#0a5b91] focus:outline-none"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div className="flex flex-col gap-1.5">
-                  <label htmlFor="pos-channel" className="font-sans text-[13px] font-semibold text-[#062f58]">
-                    Payment Channel
-                  </label>
-                  <select
-                    id="pos-channel"
-                    value={channel}
-                    onChange={(e) =>
-                      setChannel(e.target.value as PaymentTransaction["channel"])
-                    }
-                    className="h-[44px] rounded-[10px] border border-[#a0dbf3] bg-white px-3 font-sans text-[14px] text-[#062f58]"
-                  >
-                    <option value="Cash">Cash (Menzi Counter)</option>
-                    <option value="Check">Manager&apos;s / Dated Check</option>
-                    <option value="QR Ph">QR Ph (PayMongo)</option>
-                    <option value="GCash">GCash (PayMongo)</option>
-                    <option value="Maya">Maya (PayMongo)</option>
-                  </select>
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <label htmlFor="pos-amount" className="font-sans text-[13px] font-semibold text-[#062f58]">
-                    Amount Tendered (PHP)
-                  </label>
-                  <input
-                    id="pos-amount"
-                    type="number"
-                    min="100"
-                    step="50"
-                    required
-                    value={amountStr}
-                    onChange={(e) => setAmountStr(e.target.value)}
-                    className="h-[44px] rounded-[10px] border border-[#a0dbf3] px-3.5 font-mono text-[14.5px] font-semibold tabular-nums text-[#062f58] focus:border-[#0a5b91] focus:outline-none"
-                  />
-                </div>
-              </div>
-
+      {/* TAB 1: WALK-IN POS */}
+      {!loading && activeTab === "pos" && (
+        <section className="rounded-[18px] border border-[#a0dbf3]/80 bg-white p-6">
+          <h2 className="font-serif text-[22px] font-semibold text-[#062f58]">
+            Walk-In Cashier POS &amp; 80mm Official Receipt Issuance
+          </h2>
+          <form onSubmit={handleRecordWalkIn} className="mt-4 grid grid-cols-1 gap-4 font-sans text-[13.5px] md:grid-cols-2">
+            <div>
+              <label className="font-semibold text-[#062f58]">Customer Account</label>
+              <select
+                value={posCustomerId}
+                onChange={(e) => {
+                  setPosCustomerId(e.target.value);
+                  const found = customers.find((c) => String(c.customerId) === e.target.value);
+                  if (found) setPosPayer(found.fullName);
+                }}
+                className="mt-1 h-[42px] w-full rounded-[10px] border border-[#94a3b8] bg-white px-3"
+              >
+                {customers.map((c) => (
+                  <option key={c.customerId} value={c.customerId}>
+                    {c.fullName} ({c.email})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="font-semibold text-[#062f58]">Link to Funeral Case or Pre-Need Contract</label>
+              <select
+                value={posLink}
+                onChange={(e) => setPosLink(e.target.value)}
+                className="mt-1 h-[42px] w-full rounded-[10px] border border-[#94a3b8] bg-white px-3"
+              >
+                <option value="">General Walk-In Payment</option>
+                {cases.map((fc) => (
+                  <option key={fc.caseId} value={`case:${fc.caseId}`}>
+                    Case {fc.caseNumber} — {fc.deceasedFullName}
+                  </option>
+                ))}
+                {contracts.map((c) => (
+                  <option key={c.contractId} value={`contract:${c.contractId}`}>
+                    Contract {c.contractNumber} — {c.customerName}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="font-semibold text-[#062f58]">Payer Name on Official Receipt</label>
+              <input
+                type="text"
+                required
+                value={posPayer}
+                onChange={(e) => setPosPayer(e.target.value)}
+                className="mt-1 h-[42px] w-full rounded-[10px] border border-[#94a3b8] px-3"
+              />
+            </div>
+            <div>
+              <label className="font-semibold text-[#062f58]">Payment Channel</label>
+              <select
+                value={posChannel}
+                onChange={(e) => setPosChannel(e.target.value as PaymentChannel)}
+                className="mt-1 h-[42px] w-full rounded-[10px] border border-[#94a3b8] bg-white px-3"
+              >
+                {CHANNELS.map((ch) => (
+                  <option key={ch} value={ch}>
+                    {ch}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="font-semibold text-[#062f58]">Particulars</label>
+              <input
+                type="text"
+                required
+                value={posParticulars}
+                onChange={(e) => setPosParticulars(e.target.value)}
+                className="mt-1 h-[42px] w-full rounded-[10px] border border-[#94a3b8] px-3"
+              />
+            </div>
+            <div>
+              <label className="font-semibold text-[#062f58]">Amount (PHP)</label>
+              <input
+                type="number"
+                step="0.01"
+                min="1"
+                required
+                value={posAmount}
+                onChange={(e) => setPosAmount(e.target.value)}
+                className="mt-1 h-[42px] w-full rounded-[10px] border border-[#94a3b8] px-3 font-mono font-semibold"
+              />
+            </div>
+            <div className="md:col-span-2">
               <button
                 type="submit"
-                className="mt-1 inline-flex h-[46px] w-full cursor-pointer items-center justify-center rounded-[10px] bg-[#062f58] px-5 font-sans text-[14.5px] font-semibold text-white transition-colors hover:bg-[#0a5b91]"
+                className="h-[44px] cursor-pointer rounded-[10px] bg-[#062f58] px-6 font-semibold text-white hover:bg-[#0a5b91]"
               >
-                Record Payment &amp; Issue {nextReceiptNo}
+                Post Payment &amp; Open 80mm Official Receipt
               </button>
-            </form>
-          </section>
-
-          {/* Live 80mm Thermal Receipt Preview */}
-          <aside className="rounded-[18px] border border-[#a0dbf3]/85 bg-white p-6 shadow-[0_12px_30px_rgba(6,47,88,0.07)]">
-            <div className="mb-3 flex items-center justify-between">
-              <span className="font-sans text-[12px] font-semibold tracking-[0.06em] text-[#0a5b91]">
-                80MM THERMAL RECEIPT PREVIEW
-              </span>
-              <span className="rounded-full bg-[#309a62]/15 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#062f58]">
-                READY
-              </span>
             </div>
-
-            <div className="rounded-[12px] border border-dashed border-[#0a5b91]/45 bg-[#a0dbf3]/10 p-5 font-mono text-[12px] leading-[1.6] text-[#062f58]">
-              <div className="text-center">
-                <p className="text-[13.5px] font-bold">MCC FUNERAL CORPORATION</p>
-                <p className="text-[11px] text-[#475569]">Menzi, Mati City, Davao Oriental</p>
-                <p className="text-[11px] text-[#475569]">EternaCare — Care Beyond a Lifetime.</p>
-              </div>
-              <div className="my-3 border-t border-dashed border-[#0a5b91]/40" />
-              <div className="flex justify-between">
-                <span>OFFICIAL RECEIPT:</span>
-                <span className="font-bold">{nextReceiptNo}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>REF / CASE:</span>
-                <span>{refCode}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>PAYER:</span>
-                <span className="font-semibold">{payerName || "—"}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>CHANNEL:</span>
-                <span>{channel}</span>
-              </div>
-              <div className="my-3 border-t border-dashed border-[#0a5b91]/40" />
-              <p className="text-[11.5px] text-[#475569]">{description || "Funeral Service Payment"}</p>
-              <div className="mt-2 flex items-baseline justify-between text-[14px] font-bold">
-                <span>TOTAL PAID:</span>
-                <span className="tabular-nums">{formatPhp(parsedAmount)}</span>
-              </div>
-              <div className="my-3 border-t border-dashed border-[#0a5b91]/40" />
-              <div className="flex justify-between text-[11px] text-[#475569]">
-                <span>Cashier: R. Mendoza</span>
-                <span>UTC+8 · Mati</span>
-              </div>
-              <p className="mt-2 text-center text-[10.5px] text-[#0a5b91]">
-                R.A. 10173 Protected · Auto-queued for Xero v2.0
-              </p>
-            </div>
-          </aside>
-        </div>
+          </form>
+        </section>
       )}
 
-      {/* TAB 2: PayMongo Settlements & OR Ledger */}
-      {activeTab === "ledger" && (
-        <section className="overflow-hidden rounded-[18px] border border-[#a0dbf3]/80 bg-white shadow-[0_8px_24px_rgba(6,47,88,0.04)]">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#a0dbf3]/60 px-6 py-4">
-            <h2 className="font-serif text-[20px] font-semibold text-[#062f58]">
-              Official Receipts &amp; PayMongo Settlement Ledger
-            </h2>
-            <div className="flex flex-wrap gap-1.5">
-              {["All", "QR Ph", "GCash", "Maya", "Cash", "Check"].map((ch) => (
-                <button
-                  key={ch}
-                  type="button"
-                  onClick={() => setChannelFilter(ch)}
-                  className={`cursor-pointer rounded-full px-3 py-1 font-sans text-[12px] font-semibold transition-colors ${
-                    channelFilter === ch
-                      ? "bg-[#062f58] text-white"
-                      : "bg-[#a0dbf3]/20 text-[#062f58] hover:bg-[#a0dbf3]/35"
-                  }`}
-                >
-                  {ch}
-                </button>
-              ))}
+      {/* TAB 2: LEDGER & XERO SYNC */}
+      {!loading && activeTab === "ledger" && (
+        <section className="rounded-[18px] border border-[#a0dbf3]/80 bg-white p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={channelFilter}
+                onChange={(e) => setChannelFilter(e.target.value)}
+                className="h-[36px] rounded-[8px] border border-[#a0dbf3] bg-white px-3 text-[13px]"
+              >
+                <option value="ALL">All Channels</option>
+                {CHANNELS.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="h-[36px] rounded-[8px] border border-[#a0dbf3] px-2.5 text-[12.5px]"
+              />
+              <input
+                type="date"
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                className="h-[36px] rounded-[8px] border border-[#a0dbf3] px-2.5 text-[12.5px]"
+              />
             </div>
+            <button
+              type="button"
+              disabled={pendingXeroCount === 0}
+              onClick={handleSyncXero}
+              className="h-[38px] cursor-pointer rounded-[9px] bg-[#309a62] px-4 font-sans text-[13px] font-semibold text-white hover:bg-[#062f58] disabled:opacity-50"
+            >
+              Sync {pendingXeroCount} Pending to Xero (Simulated)
+            </button>
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[820px] border-collapse text-left font-sans text-[13.5px]">
+            <table className="w-full min-w-[820px] border-collapse text-left font-sans text-[13px]">
               <thead>
-                <tr className="border-b border-[#a0dbf3]/60 bg-[#a0dbf3]/15 text-[11.5px] font-semibold text-[#062f58]">
-                  <th scope="col" className="px-5 py-3">OFFICIAL RECEIPT</th>
-                  <th scope="col" className="px-4 py-3">PAYER &amp; PARTICULARS</th>
-                  <th scope="col" className="px-4 py-3">CHANNEL</th>
-                  <th scope="col" className="px-4 py-3 text-right">AMOUNT</th>
-                  <th scope="col" className="px-4 py-3">VERIFICATION</th>
-                  <th scope="col" className="px-5 py-3 text-right">XERO SYNC</th>
+                <tr className="border-b border-[#a0dbf3] bg-[#a0dbf3]/15 text-[11.5px] font-semibold text-[#062f58]">
+                  <th className="p-2.5">OR NUMBER</th>
+                  <th className="p-2.5">PAYER / PARTICULARS</th>
+                  <th className="p-2.5">CHANNEL</th>
+                  <th className="p-2.5">AMOUNT</th>
+                  <th className="p-2.5">STATUS / XERO</th>
+                  <th className="p-2.5">ACTIONS</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#a0dbf3]/45">
-                {filteredTx.map((tx) => (
-                  <tr key={tx.id} className="hover:bg-[#a0dbf3]/10">
-                    <td className="px-5 py-3.5">
-                      <p className="font-mono text-[12.5px] font-semibold text-[#0a5b91]">
-                        {tx.receiptNo}
-                      </p>
-                      <p className="font-mono text-[11px] text-[#475569]">
-                        {tx.caseOrContract}
-                      </p>
+              <tbody className="divide-y divide-[#a0dbf3]/40">
+                {filteredPayments.map((p) => (
+                  <tr key={p.paymentId}>
+                    <td className="p-2.5 font-mono font-semibold text-[#062f58]">
+                      {p.receiptNumber || `PAY-${p.paymentId}`}
+                      <div className="text-[11px] font-normal text-[#475569]">{p.paidAt}</div>
                     </td>
-                    <td className="px-4 py-3.5">
-                      <p className="font-semibold text-[#062f58]">{tx.payerName}</p>
-                      <p className="text-[12px] text-[#475569]">{tx.description}</p>
+                    <td className="p-2.5">
+                      <p className="font-semibold text-[#062f58]">{p.payerName}</p>
+                      <p className="text-[12px] text-[#475569]">{p.particulars}</p>
                     </td>
-                    <td className="px-4 py-3.5 font-medium text-[#062f58]">
-                      {tx.channel}
+                    <td className="p-2.5 font-mono text-[12px] text-[#0a5b91]">{p.paymentChannel}</td>
+                    <td className="p-2.5 font-serif text-[15px] font-semibold tabular-nums text-[#062f58]">
+                      {fmtPhp(p.amount)}
                     </td>
-                    <td className="px-4 py-3.5 text-right font-semibold tabular-nums text-[#062f58]">
-                      {formatPhp(tx.amount)}
+                    <td className="p-2.5">
+                      <span
+                        className={`rounded-full px-2 py-0.5 font-mono text-[10.5px] font-bold ${
+                          p.verificationStatus === "VERIFIED"
+                            ? "bg-[#309a62]/15 text-[#309a62]"
+                            : "bg-[#a0dbf3]/35 text-[#062f58]"
+                        }`}
+                      >
+                        {p.verificationStatus}
+                      </span>
+                      <div className="mt-1 font-mono text-[10.5px] text-[#475569]">
+                        Xero: {p.xeroSyncStatus}
+                      </div>
                     </td>
-                    <td className="px-4 py-3.5">
-                      {tx.hmacVerified ? (
-                        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#309a62]/45 bg-[#309a62]/12 px-2.5 py-0.5 text-[11.5px] font-semibold text-[#062f58]">
-                          <span className="size-[6px] rounded-full bg-[#309a62]" />
-                          HMAC Verified
-                        </span>
-                      ) : (
-                        <span className="inline-flex rounded-full bg-[#a0dbf3]/25 px-2.5 py-0.5 text-[11.5px] font-semibold text-[#062f58]">
-                          Counter Receipt
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-5 py-3.5 text-right">
-                      {tx.xeroStatus === "Synced" ? (
-                        <span className="font-mono text-[11.5px] font-semibold text-[#309a62]">
-                          {tx.xeroJournalId}
-                        </span>
-                      ) : (
-                        <span className="rounded-full bg-[#062f58] px-2.5 py-0.5 text-[11px] font-semibold text-[#74d0ea]">
-                          Pending Sync
-                        </span>
-                      )}
+                    <td className="p-2.5">
+                      <div className="flex flex-wrap gap-1.5">
+                        {p.receiptId && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenReceipt(p.receiptId!)}
+                            className="cursor-pointer rounded-[7px] border border-[#0a5b91]/40 px-2.5 py-1 text-[11.5px] font-semibold text-[#062f58] hover:bg-[#a0dbf3]/25"
+                          >
+                            80mm OR
+                          </button>
+                        )}
+                        {p.verificationStatus !== "VERIFIED" && (
+                          <button
+                            type="button"
+                            onClick={() => handleVerifyOrVoid(p.paymentId, "VERIFIED")}
+                            className="cursor-pointer rounded-[7px] bg-[#309a62] px-2.5 py-1 text-[11.5px] font-semibold text-white"
+                          >
+                            Verify
+                          </button>
+                        )}
+                        {p.verificationStatus !== "VOIDED" && (
+                          <button
+                            type="button"
+                            onClick={() => handleVerifyOrVoid(p.paymentId, "VOIDED")}
+                            className="cursor-pointer rounded-[7px] border border-[#062f58]/30 px-2 py-1 text-[11.5px] font-semibold text-[#062f58]"
+                          >
+                            Void
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -454,169 +519,86 @@ export function FinanceDashboard() {
         </section>
       )}
 
-      {/* TAB 3: Xero Sync & Plain-SVG Stacked Revenue Chart */}
-      {activeTab === "xero" && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1.5fr_1fr]">
-          <section className="rounded-[18px] border border-[#a0dbf3]/80 bg-white p-6 shadow-[0_8px_24px_rgba(6,47,88,0.04)]">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h2 className="font-serif text-[20px] font-semibold text-[#062f58]">
-                  6-Month Collections Breakdown (PHP)
-                </h2>
-                <p className="font-sans text-[13px] text-[#475569]">
-                  Planning sample series synced nightly from MySQL to Xero Accounting v2.0.
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-3 font-sans text-[12px] font-medium text-[#062f58]">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="size-[10px] rounded-xs bg-[#062f58]" /> At-Need
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="size-[10px] rounded-xs bg-[#0a5b91]" /> Pre-Need
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="size-[10px] rounded-xs bg-[#74d0ea]" /> Memorials
-                </span>
-              </div>
-            </div>
-
-            {/* Clean Plain-SVG Stacked Bar Chart */}
-            <div className="mt-6 overflow-x-auto">
-              <svg
-                role="img"
-                aria-label="Six-month stacked collections chart from July to December"
-                viewBox="0 0 600 240"
-                className="h-[240px] w-full min-w-[460px]"
-              >
-                {[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
-                  const y = 200 - ratio * 170;
-                  const valK = Math.round((chartMax * ratio) / 1000);
-                  return (
-                    <g key={ratio}>
-                      <line
-                        x1="54"
-                        y1={y}
-                        x2="585"
-                        y2={y}
-                        stroke="#A0DBF3"
-                        strokeOpacity="0.55"
-                        strokeDasharray={ratio === 0 ? undefined : "4 4"}
-                      />
-                      <text
-                        x="46"
-                        y={y + 4}
-                        textAnchor="end"
-                        fontSize="10.5"
-                        fill="#475569"
-                        fontFamily="ui-monospace, monospace"
-                      >
-                        ₱{valK}k
-                      </text>
-                    </g>
-                  );
-                })}
-
-                {MONTHLY_REVENUE_SERIES.map((d, idx) => {
-                  const x = 82 + idx * 84;
-                  const barW = 42;
-                  const scale = 170 / chartMax;
-                  const hAtNeed = d.atNeed * scale;
-                  const hPreNeed = d.preNeed * scale;
-                  const hMem = d.memorials * scale;
-                  const total = d.atNeed + d.preNeed + d.memorials;
-                  const yAtNeed = 200 - hAtNeed;
-                  const yPreNeed = yAtNeed - hPreNeed;
-                  const yMem = yPreNeed - hMem;
-
-                  return (
-                    <g key={d.month}>
-                      <rect x={x} y={yAtNeed} width={barW} height={hAtNeed} fill="#062F58" />
-                      <rect x={x} y={yPreNeed} width={barW} height={hPreNeed} fill="#0A5B91" />
-                      <rect
-                        x={x}
-                        y={yMem}
-                        width={barW}
-                        height={hMem}
-                        rx="4"
-                        fill="#74D0EA"
-                      />
-                      <text
-                        x={x + barW / 2}
-                        y={yMem - 6}
-                        textAnchor="middle"
-                        fontSize="10"
-                        fontWeight="700"
-                        fill="#062F58"
-                        fontFamily="ui-monospace, monospace"
-                      >
-                        ₱{Math.round(total / 1000)}k
-                      </text>
-                      <text
-                        x={x + barW / 2}
-                        y="222"
-                        textAnchor="middle"
-                        fontSize="12"
-                        fontWeight="600"
-                        fill="#062F58"
-                        fontFamily="system-ui, sans-serif"
-                      >
-                        {d.month}
-                      </text>
-                    </g>
-                  );
-                })}
-              </svg>
-            </div>
-          </section>
-
-          <section className="flex flex-col justify-between rounded-[18px] border border-[#0a5b91]/30 bg-[#062f58] p-6 text-white">
+      {/* TAB 3: SALES & RECEIVABLE AGING REPORTS */}
+      {!loading && activeTab === "reports" && (
+        <section className="rounded-[18px] border border-[#a0dbf3]/80 bg-white p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <span className="rounded-full bg-[#0a5b91] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#74d0ea]">
-                XERO ACCOUNTING v2.0
-              </span>
-              <h2 className="mt-2 font-serif text-[20px] font-semibold text-white">
-                December Closing Summary
+              <h2 className="font-serif text-[22px] font-semibold text-[#062f58]">
+                Sales &amp; Receivable Aging Reports
               </h2>
-              <div className="mt-4 flex flex-col gap-2.5 font-sans text-[13.5px]">
-                <div className="flex justify-between">
-                  <span className="text-[#a0dbf3]">At-Need Funeral Services</span>
-                  <span className="font-semibold tabular-nums">{formatPhp(decPoint.atNeed)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#a0dbf3]">Pre-Need Installments</span>
-                  <span className="font-semibold tabular-nums">{formatPhp(decPoint.preNeed)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#a0dbf3]">Memorial Catalog Add-Ons</span>
-                  <span className="font-semibold tabular-nums">{formatPhp(decPoint.memorials)}</span>
-                </div>
-                <div className="my-1.5 h-px bg-[#0a5b91]" />
-                <div className="flex items-baseline justify-between">
-                  <span className="font-semibold text-[#74d0ea]">Computed Total</span>
-                  <span className="font-serif text-[24px] font-semibold tabular-nums text-white">
-                    {formatPhp(decTotal)}
-                  </span>
-                </div>
-              </div>
+              <p className="font-sans text-[13px] text-[#475569]">
+                Database-computed totals with RFC 4180 CSV export and A4 print layout.
+              </p>
             </div>
+            <div className="no-print flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => window.open(`/api/reports/sales?${reportQuery.toString()}`, "_self")}
+                className="inline-flex h-[38px] cursor-pointer items-center rounded-[9px] bg-[#062f58] px-4 font-sans text-[13px] font-semibold text-white hover:bg-[#0a5b91]"
+              >
+                Export Sales CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => window.open("/api/reports/aging?format=csv", "_self")}
+                className="inline-flex h-[38px] cursor-pointer items-center rounded-[9px] bg-[#0a5b91] px-4 font-sans text-[13px] font-semibold text-white hover:bg-[#062f58]"
+              >
+                Export Aging CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex h-[38px] cursor-pointer items-center rounded-[9px] border border-[#a0dbf3] px-4 font-sans text-[13px] font-semibold text-[#062f58]"
+              >
+                Print Report
+              </button>
+            </div>
+          </div>
 
-            <button
-              type="button"
-              onClick={handleSyncXero}
-              disabled={pendingXeroCount === 0}
-              className={`mt-5 inline-flex h-[44px] w-full items-center justify-center rounded-[10px] font-sans text-[14px] font-semibold transition-colors ${
-                pendingXeroCount > 0
-                  ? "cursor-pointer bg-[#309a62] text-white hover:bg-[#74d0ea] hover:text-[#062f58]"
-                  : "cursor-not-allowed bg-[#0a5b91]/60 text-[#a0dbf3]"
-              }`}
-            >
-              {pendingXeroCount > 0
-                ? `Post ${pendingXeroCount} Pending Journal(s) to Xero`
-                : "All Journals Reconciled in Xero ✓"}
-            </button>
-          </section>
-        </div>
+          <div className="mt-5 overflow-x-auto">
+            <table className="w-full min-w-[740px] border-collapse text-left font-sans text-[13px]">
+              <thead>
+                <tr className="border-b border-[#a0dbf3] bg-[#a0dbf3]/15 text-[11.5px] font-semibold text-[#062f58]">
+                  <th className="p-2.5">REFERENCE</th>
+                  <th className="p-2.5">CUSTOMER</th>
+                  <th className="p-2.5">ACCOUNT / PLAN</th>
+                  <th className="p-2.5">TOTAL</th>
+                  <th className="p-2.5">PAID</th>
+                  <th className="p-2.5">OUTSTANDING</th>
+                  <th className="p-2.5">AGING BUCKET</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#a0dbf3]/40">
+                {agingRows.map((row) => (
+                  <tr key={row.referenceNumber}>
+                    <td className="p-2.5 font-mono font-semibold text-[#062f58]">
+                      {row.referenceNumber}
+                    </td>
+                    <td className="p-2.5 font-medium text-[#062f58]">{row.customerName}</td>
+                    <td className="p-2.5 text-[#475569]">{row.planOrPackage}</td>
+                    <td className="p-2.5 tabular-nums">{fmtPhp(row.totalAmount)}</td>
+                    <td className="p-2.5 tabular-nums text-[#309a62]">{fmtPhp(row.amountPaid)}</td>
+                    <td className="p-2.5 font-semibold tabular-nums text-[#0a5b91]">
+                      {fmtPhp(row.outstandingBalance)}
+                    </td>
+                    <td className="p-2.5">
+                      <span className="rounded-full bg-[#a0dbf3]/30 px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#062f58]">
+                        {row.agingBucket} ({row.daysPastReference}d)
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
+
+      <PrintableReceiptModal
+        receipt={activeReceipt}
+        onClose={() => setActiveReceipt(null)}
+      />
     </div>
   );
 }

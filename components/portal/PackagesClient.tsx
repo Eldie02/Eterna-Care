@@ -2,8 +2,9 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { FormEvent, useMemo, useState } from "react";
-import { FUNERAL_PACKAGES, type FuneralPackage } from "@/lib/portal-data";
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { emitDatabaseSync } from "@/lib/utils/client-sync";
+import type { CustomerRecord, FuneralPackageRecord } from "@/types/domain";
 
 type BillingView = "at-need" | "pre-need";
 
@@ -12,7 +13,7 @@ const COMPARISON_ROWS = [
     feature: "Viewing Chapel & Wake Duration",
     standard: "3-day home or standard chapel",
     heritage: "4-day private Chapel A or B",
-    executive: "5-day Premier Sanctuary Chapel",
+    executive: "5-day Premier Sanctuary Chapel D",
   },
   {
     feature: "Casket Selection Included",
@@ -86,23 +87,64 @@ const OPTIONAL_ADDONS = [
 ] as const;
 
 export function PackagesClient() {
+  const [packages, setPackages] = useState<FuneralPackageRecord[]>([]);
+  const [loading, setLoading] = useState(true);
   const [billingView, setBillingView] = useState<BillingView>("at-need");
-  const [inclusionsPkg, setInclusionsPkg] = useState<FuneralPackage | null>(
-    null
-  );
-  const [estimatorBaseId, setEstimatorBaseId] = useState<string>(
-    FUNERAL_PACKAGES[1].id
-  );
+  const [inclusionsPkg, setInclusionsPkg] =
+    useState<FuneralPackageRecord | null>(null);
+  const [estimatorBaseId, setEstimatorBaseId] = useState<number>(2);
   const [selectedAddons, setSelectedAddons] = useState<string[]>([]);
+
+  const [bookingPkgId, setBookingPkgId] = useState<number | null>(null);
   const [bookingPkgName, setBookingPkgName] = useState<string | null>(null);
   const [bookingEstimate, setBookingEstimate] = useState<number | null>(null);
-  const [familyName, setFamilyName] = useState("Maria Santos");
-  const [familyPhone, setFamilyPhone] = useState("+63 917 555 0142");
+  const [familyName, setFamilyName] = useState("");
+  const [familyPhone, setFamilyPhone] = useState("");
+  const [bookingNotes, setBookingNotes] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [bookingNotice, setBookingNotice] = useState<string | null>(null);
 
+  const loadData = useCallback(async () => {
+    try {
+      const [pkgRes, meRes] = await Promise.all([
+        fetch("/api/packages", { cache: "no-store" }),
+        fetch("/api/auth/me", { cache: "no-store" }),
+      ]);
+      if (pkgRes.ok) {
+        const json = (await pkgRes.json()) as {
+          packages: FuneralPackageRecord[];
+        };
+        setPackages(json.packages || []);
+        if (json.packages?.length) {
+          const heritage =
+            json.packages.find((p) => p.serviceTier === "HERITAGE") ||
+            json.packages[0];
+          setEstimatorBaseId(heritage.packageId);
+        }
+      }
+      if (meRes.ok) {
+        const meJson = (await meRes.json()) as {
+          customer: CustomerRecord | null;
+          user: { fullName: string; mobileNo: string | null } | null;
+        };
+        setFamilyName(
+          meJson.customer?.fullName || meJson.user?.fullName || ""
+        );
+        setFamilyPhone(
+          meJson.customer?.mobileNo || meJson.user?.mobileNo || ""
+        );
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
   const estimatorBase =
-    FUNERAL_PACKAGES.find((p) => p.id === estimatorBaseId) ??
-    FUNERAL_PACKAGES[1];
+    packages.find((p) => p.packageId === estimatorBaseId) ?? packages[0];
 
   const addonsTotal = useMemo(
     () =>
@@ -113,7 +155,7 @@ export function PackagesClient() {
     [selectedAddons]
   );
 
-  const grandTotal = estimatorBase.price + addonsTotal;
+  const grandTotal = (estimatorBase?.basePrice ?? 85000) + addonsTotal;
   const monthlyEstimate = Math.round(grandTotal / 36);
 
   function toggleAddon(id: string) {
@@ -122,20 +164,57 @@ export function PackagesClient() {
     );
   }
 
-  function openSelectionModal(pkgName: string, totalPhp: number) {
+  function openSelectionModal(
+    pkgId: number,
+    pkgName: string,
+    totalPhp: number
+  ) {
     setInclusionsPkg(null);
     setBookingNotice(null);
+    setBookingPkgId(pkgId);
     setBookingPkgName(pkgName);
     setBookingEstimate(totalPhp);
   }
 
-  function handleBookingSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleBookingSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setBookingNotice(
-      `Static reservation quote saved for ${familyName} (${bookingPkgName}, estimated ₱${(
-        bookingEstimate ?? 0
-      ).toLocaleString("en-PH")}.00). Our Mati City desk will confirm availability via ${familyPhone}.`
-    );
+    setSubmitting(true);
+    setBookingNotice(null);
+    try {
+      const res = await fetch("/api/inquiries", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contactName: familyName,
+          contactPhone: familyPhone,
+          inquiryType:
+            billingView === "pre-need" ? "PRE_NEED_INQUIRY" : "PACKAGE_QUOTE",
+          preferredPackageId: bookingPkgId,
+          estimatedAmount: bookingEstimate,
+          notes:
+            bookingNotes ||
+            `Selected ${bookingPkgName} (${billingView === "pre-need" ? "36-Month Pre-Need" : "At-Need"})`,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok: boolean;
+        error?: string;
+        inquiry?: { inquiryId: number };
+      };
+      if (!res.ok || !data.ok) {
+        setBookingNotice(data.error || "Unable to submit package inquiry.");
+        return;
+      }
+
+      emitDatabaseSync("inquiries");
+      setBookingNotice(
+        `Package inquiry #${data.inquiry?.inquiryId} saved to MySQL (${bookingPkgName}, estimated ₱${(
+          bookingEstimate ?? 0
+        ).toLocaleString("en-PH", { minimumFractionDigits: 2 })}). Visible now in ACT-02 Operations Inbox.`
+      );
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -156,9 +235,9 @@ export function PackagesClient() {
             Compare Funeral Service Packages
           </h1>
           <p className="mt-2 max-w-[640px] font-sans text-[15px] leading-[1.6] text-[#475569]">
-            Clear, itemized Philippine Peso pricing with no hidden chapel fees.
-            Compare full at-need service packages or view 36-month R.A. 9829
-            pre-need monthly estimates.
+            Clear, itemized Philippine Peso pricing loaded directly from MySQL
+            with no hidden chapel fees. Compare full at-need packages or view
+            36-month R.A. 9829 pre-need monthly estimates.
           </p>
         </div>
 
@@ -198,109 +277,129 @@ export function PackagesClient() {
       </div>
 
       {/* 3 Full Package Cards */}
-      <section
-        aria-label="Funeral service package tiers"
-        className="mt-[28px] grid grid-cols-1 gap-[24px] lg:grid-cols-3"
-      >
-        {FUNERAL_PACKAGES.map((pkg) => {
-          const isFeatured = Boolean(pkg.badge);
-          const monthly = Math.round(pkg.price / 36);
-          return (
-            <article
-              key={pkg.id}
-              className={`flex flex-col overflow-hidden rounded-[18px] border bg-white transition-shadow hover:shadow-[0_16px_38px_rgba(6,47,88,0.11)] ${
-                isFeatured
-                  ? "border-[#0a5b91] shadow-[0_12px_32px_rgba(6,47,88,0.09)] ring-1 ring-[#74d0ea]/50"
-                  : "border-[#a0dbf3]/80 shadow-[0_8px_24px_rgba(6,47,88,0.05)]"
-              }`}
-            >
-              <div className="relative h-[180px] w-full overflow-hidden">
-                <Image
-                  src={pkg.image}
-                  alt={pkg.imageAlt}
-                  fill
-                  loading="eager"
-                  sizes="(max-width: 1024px) 100vw, 384px"
-                  className="object-cover"
-                />
-                {pkg.badge && (
-                  <span className="absolute right-[14px] top-[14px] rounded-full bg-[#309a62] px-[11px] py-[4px] font-sans text-[11.5px] font-semibold text-white shadow-sm">
-                    {pkg.badge}
-                  </span>
-                )}
-              </div>
-
-              <div className="flex flex-1 flex-col justify-between p-[24px]">
-                <div>
-                  <h2 className="font-sans text-[18px] font-semibold text-[#062f58]">
-                    {pkg.name}
-                  </h2>
-
-                  {billingView === "at-need" ? (
-                    <div className="mt-[8px]">
-                      <p className="font-serif text-[32px] font-semibold leading-tight text-[#062f58]">
-                        {pkg.priceFormatted}
-                      </p>
-                      <p className="mt-1 font-sans text-[12.5px] text-[#0a5b91]">
-                        Or est. ₱{monthly.toLocaleString("en-PH")}/mo over 36
-                        months
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="mt-[8px]">
-                      <p className="font-serif text-[32px] font-semibold leading-tight text-[#0a5b91]">
-                        ₱{monthly.toLocaleString("en-PH")}
-                        <span className="font-sans text-[14px] font-medium text-[#475569]">
-                          {" "}
-                          / month
-                        </span>
-                      </p>
-                      <p className="mt-1 font-sans text-[12.5px] text-[#475569]">
-                        36-month contract value: {pkg.priceFormatted} (R.A. 9829
-                        admin record)
-                      </p>
-                    </div>
+      {loading ? (
+        <div className="mt-[28px] grid grid-cols-1 gap-[24px] lg:grid-cols-3">
+          {[1, 2, 3].map((n) => (
+            <div
+              key={n}
+              className="h-[430px] animate-pulse rounded-[18px] border border-[#a0dbf3]/60 bg-[#a0dbf3]/15"
+            />
+          ))}
+        </div>
+      ) : (
+        <section
+          aria-label="Funeral service package tiers"
+          className="mt-[28px] grid grid-cols-1 gap-[24px] lg:grid-cols-3"
+        >
+          {packages.map((pkg) => {
+            const isFeatured = Boolean(pkg.badgeLabel);
+            const monthly = Math.round(pkg.basePrice / 36);
+            const priceFormatted = `₱${pkg.basePrice.toLocaleString("en-PH", {
+              minimumFractionDigits: 2,
+            })}`;
+            return (
+              <article
+                key={pkg.packageId}
+                className={`flex flex-col overflow-hidden rounded-[18px] border bg-white transition-shadow hover:shadow-[0_16px_38px_rgba(6,47,88,0.11)] ${
+                  isFeatured
+                    ? "border-[#0a5b91] shadow-[0_12px_32px_rgba(6,47,88,0.09)] ring-1 ring-[#74d0ea]/50"
+                    : "border-[#a0dbf3]/80 shadow-[0_8px_24px_rgba(6,47,88,0.05)]"
+                }`}
+              >
+                <div className="relative h-[180px] w-full overflow-hidden">
+                  <Image
+                    src={pkg.imagePath}
+                    alt={pkg.packageName}
+                    fill
+                    loading="eager"
+                    sizes="(max-width: 1024px) 100vw, 384px"
+                    className="object-cover"
+                  />
+                  {pkg.badgeLabel && (
+                    <span className="absolute right-[14px] top-[14px] rounded-full bg-[#309a62] px-[11px] py-[4px] font-sans text-[11.5px] font-semibold text-white shadow-sm">
+                      {pkg.badgeLabel}
+                    </span>
                   )}
+                </div>
 
-                  <ul className="mt-[16px] flex flex-col gap-[9px]">
-                    {pkg.fullInclusions.slice(0, 4).map((item) => (
-                      <li
-                        key={item}
-                        className="flex items-start gap-[8px] font-sans text-[13.5px] leading-[1.45] text-[#475569]"
-                      >
-                        <span
-                          aria-hidden="true"
-                          className="mt-0.5 font-bold text-[#309a62]"
+                <div className="flex flex-1 flex-col justify-between p-[24px]">
+                  <div>
+                    <h2 className="font-sans text-[18px] font-semibold text-[#062f58]">
+                      {pkg.packageName}
+                    </h2>
+
+                    {billingView === "at-need" ? (
+                      <div className="mt-[8px]">
+                        <p className="font-serif text-[32px] font-semibold leading-tight text-[#062f58]">
+                          {priceFormatted}
+                        </p>
+                        <p className="mt-1 font-sans text-[12.5px] text-[#0a5b91]">
+                          Or est. ₱{monthly.toLocaleString("en-PH")}/mo over 36
+                          months
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="mt-[8px]">
+                        <p className="font-serif text-[32px] font-semibold leading-tight text-[#0a5b91]">
+                          ₱{monthly.toLocaleString("en-PH")}
+                          <span className="font-sans text-[14px] font-medium text-[#475569]">
+                            {" "}
+                            / month
+                          </span>
+                        </p>
+                        <p className="mt-1 font-sans text-[12.5px] text-[#475569]">
+                          36-month contract value: {priceFormatted} (R.A. 9829
+                          admin record)
+                        </p>
+                      </div>
+                    )}
+
+                    <ul className="mt-[16px] flex flex-col gap-[9px]">
+                      {pkg.inclusions.slice(0, 4).map((item) => (
+                        <li
+                          key={item}
+                          className="flex items-start gap-[8px] font-sans text-[13.5px] leading-[1.45] text-[#475569]"
                         >
-                          ✓
-                        </span>
-                        <span>{item}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
+                          <span
+                            aria-hidden="true"
+                            className="mt-0.5 font-bold text-[#309a62]"
+                          >
+                            ✓
+                          </span>
+                          <span>{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
 
-                <div className="mt-[22px] grid grid-cols-2 gap-[10px]">
-                  <button
-                    type="button"
-                    onClick={() => setInclusionsPkg(pkg)}
-                    className="inline-flex h-[40px] cursor-pointer items-center justify-center rounded-[10px] border border-[#0a5b91]/35 bg-white px-3 font-sans text-[13.5px] font-semibold text-[#062f58] transition-colors hover:border-[#0a5b91] hover:bg-[#a0dbf3]/20"
-                  >
-                    Full Inclusions
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openSelectionModal(pkg.name, pkg.price)}
-                    className="inline-flex h-[40px] cursor-pointer items-center justify-center rounded-[10px] bg-[#062f58] px-3 font-sans text-[13.5px] font-semibold text-white transition-colors hover:bg-[#0a5b91]"
-                  >
-                    Select Package
-                  </button>
+                  <div className="mt-[22px] grid grid-cols-2 gap-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => setInclusionsPkg(pkg)}
+                      className="inline-flex h-[40px] cursor-pointer items-center justify-center rounded-[10px] border border-[#0a5b91]/35 bg-white px-3 font-sans text-[13.5px] font-semibold text-[#062f58] transition-colors hover:border-[#0a5b91] hover:bg-[#a0dbf3]/20"
+                    >
+                      Full Inclusions
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openSelectionModal(
+                          pkg.packageId,
+                          pkg.packageName,
+                          pkg.basePrice
+                        )
+                      }
+                      className="inline-flex h-[40px] cursor-pointer items-center justify-center rounded-[10px] bg-[#062f58] px-3 font-sans text-[13.5px] font-semibold text-white transition-colors hover:bg-[#0a5b91]"
+                    >
+                      Select Package
+                    </button>
+                  </div>
                 </div>
-              </div>
-            </article>
-          );
-        })}
-      </section>
+              </article>
+            );
+          })}
+        </section>
+      )}
 
       {/* Side-by-Side Inclusions Comparison Matrix */}
       <section className="mt-[40px] overflow-hidden rounded-[20px] border border-[#a0dbf3]/80 bg-white shadow-[0_10px_28px_rgba(6,47,88,0.05)]">
@@ -366,15 +465,14 @@ export function PackagesClient() {
             itemized Mati City service estimate.
           </p>
 
-          {/* Base tier selector */}
           <div className="mt-[18px] grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-            {FUNERAL_PACKAGES.map((pkg) => {
-              const active = pkg.id === estimatorBaseId;
+            {packages.map((pkg) => {
+              const active = pkg.packageId === estimatorBaseId;
               return (
                 <button
-                  key={pkg.id}
+                  key={pkg.packageId}
                   type="button"
-                  onClick={() => setEstimatorBaseId(pkg.id)}
+                  onClick={() => setEstimatorBaseId(pkg.packageId)}
                   className={`cursor-pointer rounded-[12px] border px-3.5 py-3 text-left transition-all ${
                     active
                       ? "border-[#062f58] bg-[#a0dbf3]/22 ring-1 ring-[#74d0ea]"
@@ -382,17 +480,16 @@ export function PackagesClient() {
                   }`}
                 >
                   <p className="font-sans text-[13px] font-semibold text-[#062f58]">
-                    {pkg.name.replace(" Package", "")}
+                    {pkg.packageName.replace(" Package", "")}
                   </p>
                   <p className="mt-0.5 font-serif text-[16px] font-semibold text-[#0a5b91]">
-                    {pkg.priceFormatted}
+                    ₱{pkg.basePrice.toLocaleString("en-PH")}
                   </p>
                 </button>
               );
             })}
           </div>
 
-          {/* Optional Add-ons */}
           <div className="mt-[18px] flex flex-col gap-[10px]">
             {OPTIONAL_ADDONS.map((addon) => {
               const checked = selectedAddons.includes(addon.id);
@@ -440,21 +537,23 @@ export function PackagesClient() {
           </div>
         </div>
 
-        {/* Live Estimate Summary Card */}
         <aside className="flex flex-col justify-between rounded-[20px] border border-[#062f58]/20 bg-[#062f58] p-[26px] text-white shadow-[0_18px_44px_rgba(6,47,88,0.18)]">
           <div>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[#74d0ea]/45 bg-white/10 px-3 py-1 font-sans text-[11.5px] font-semibold text-[#a0dbf3]">
               Live Itemized Estimate
             </span>
             <h3 className="mt-3 font-serif text-[24px] font-semibold text-white">
-              {estimatorBase.name}
+              {estimatorBase?.packageName || "Heritage Memorial Package"}
             </h3>
 
             <div className="mt-5 flex flex-col gap-2.5 border-y border-white/15 py-4 font-sans text-[13.5px]">
               <div className="flex justify-between gap-2">
                 <span className="text-[#a0dbf3]">Base package</span>
                 <span className="font-semibold text-white">
-                  {estimatorBase.priceFormatted}
+                  ₱
+                  {(estimatorBase?.basePrice ?? 85000).toLocaleString("en-PH", {
+                    minimumFractionDigits: 2,
+                  })}
                 </span>
               </div>
               <div className="flex justify-between gap-2">
@@ -488,7 +587,8 @@ export function PackagesClient() {
               type="button"
               onClick={() =>
                 openSelectionModal(
-                  `${estimatorBase.name}${
+                  estimatorBase?.packageId ?? 2,
+                  `${estimatorBase?.packageName || "Heritage Memorial Package"}${
                     selectedAddons.length
                       ? ` + ${selectedAddons.length} Add-On(s)`
                       : ""
@@ -521,8 +621,8 @@ export function PackagesClient() {
           <div className="w-full max-w-[540px] overflow-hidden rounded-[20px] border border-[#a0dbf3] bg-white shadow-[0_24px_64px_rgba(6,47,88,0.25)]">
             <div className="relative h-[180px] w-full">
               <Image
-                src={inclusionsPkg.image}
-                alt={inclusionsPkg.imageAlt}
+                src={inclusionsPkg.imagePath}
+                alt={inclusionsPkg.packageName}
                 fill
                 sizes="540px"
                 className="object-cover"
@@ -542,14 +642,17 @@ export function PackagesClient() {
                   id="pkg-inclusions-title"
                   className="font-serif text-[24px] font-semibold text-[#062f58]"
                 >
-                  {inclusionsPkg.name}
+                  {inclusionsPkg.packageName}
                 </h3>
                 <span className="font-serif text-[22px] font-semibold text-[#0a5b91]">
-                  {inclusionsPkg.priceFormatted}
+                  ₱
+                  {inclusionsPkg.basePrice.toLocaleString("en-PH", {
+                    minimumFractionDigits: 2,
+                  })}
                 </span>
               </div>
               <ul className="mt-4 flex flex-col gap-2.5">
-                {inclusionsPkg.fullInclusions.map((inc) => (
+                {inclusionsPkg.inclusions.map((inc) => (
                   <li
                     key={inc}
                     className="flex items-start gap-2.5 font-sans text-[14px] leading-[1.5] text-[#475569]"
@@ -570,7 +673,11 @@ export function PackagesClient() {
                 <button
                   type="button"
                   onClick={() =>
-                    openSelectionModal(inclusionsPkg.name, inclusionsPkg.price)
+                    openSelectionModal(
+                      inclusionsPkg.packageId,
+                      inclusionsPkg.packageName,
+                      inclusionsPkg.basePrice
+                    )
                   }
                   className="h-[42px] cursor-pointer rounded-[10px] bg-[#062f58] px-5 font-sans text-[14px] font-semibold text-white hover:bg-[#0a5b91]"
                 >
@@ -641,6 +748,18 @@ export function PackagesClient() {
                   className="h-[42px] rounded-[10px] border border-[#94a3b8]/80 px-3.5 font-sans text-[14px] text-[#0f172a] focus:border-[#0a5b91] focus:outline-none"
                 />
               </div>
+              <div className="flex flex-col gap-1">
+                <label className="font-sans text-[13px] font-medium text-[#062f58]">
+                  Notes (optional)
+                </label>
+                <input
+                  type="text"
+                  value={bookingNotes}
+                  onChange={(e) => setBookingNotes(e.target.value)}
+                  placeholder="Preferred chapel or viewing dates"
+                  className="h-[42px] rounded-[10px] border border-[#94a3b8]/80 px-3.5 font-sans text-[14px] text-[#0f172a] focus:border-[#0a5b91] focus:outline-none"
+                />
+              </div>
 
               {bookingNotice && (
                 <div
@@ -653,9 +772,10 @@ export function PackagesClient() {
 
               <button
                 type="submit"
-                className="mt-1 inline-flex h-[44px] w-full cursor-pointer items-center justify-center rounded-[10px] bg-[#062f58] font-sans text-[14.5px] font-semibold text-white hover:bg-[#0a5b91]"
+                disabled={submitting}
+                className="mt-1 inline-flex h-[44px] w-full cursor-pointer items-center justify-center rounded-[10px] bg-[#062f58] font-sans text-[14.5px] font-semibold text-white hover:bg-[#0a5b91] disabled:opacity-65"
               >
-                Confirm Package Inquiry
+                {submitting ? "Saving to MySQL..." : "Confirm Package Inquiry"}
               </button>
             </form>
           </div>

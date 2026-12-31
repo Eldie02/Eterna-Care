@@ -2,26 +2,174 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useState } from "react";
-import { PRE_NEED_INSTALLMENTS, type InstallmentRow } from "@/lib/portal-data";
+import { ChangeEvent, useCallback, useEffect, useState } from "react";
+import { PrintableReceiptModal } from "@/components/shared/PrintableReceiptModal";
+import { emitDatabaseSync, useDatabaseSync } from "@/lib/utils/client-sync";
+import type {
+  OfficialReceiptRecord,
+  PreNeedContractRecord,
+  PreNeedInstallmentRecord,
+} from "@/types/domain";
 
-const PAGE_SIZE = 14;
+const PAGE_SIZE = 12;
 
 export function PreNeedClient() {
-  const [page, setPage] = useState(1);
-  const [remindersEnabled, setRemindersEnabled] = useState(true);
-  const [previewReceipt, setPreviewReceipt] = useState<InstallmentRow | null>(
+  const [contracts, setContracts] = useState<PreNeedContractRecord[]>([]);
+  const [selectedContractId, setSelectedContractId] = useState<number | null>(
     null
   );
-  const [agreementOpen, setAgreementOpen] = useState(false);
+  const [installmentsMap, setInstallmentsMap] = useState<
+    Record<number, PreNeedInstallmentRecord[]>
+  >({});
+  const [loading, setLoading] = useState(true);
+  const [page, setPage] = useState(1);
 
-  const totalPages = Math.ceil(PRE_NEED_INSTALLMENTS.length / PAGE_SIZE);
+  const [activeReceipt, setActiveReceipt] =
+    useState<OfficialReceiptRecord | null>(null);
+  const [uploadingDoc, setUploadingDoc] = useState(false);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+
+  const loadPreNeed = useCallback(async () => {
+    try {
+      const res = await fetch("/api/pre-need?includeInstallments=true", {
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          contracts: PreNeedContractRecord[];
+          installmentsByContract?: Record<number, PreNeedInstallmentRecord[]>;
+        };
+        const list = json.contracts || [];
+        setContracts(list);
+        setInstallmentsMap(json.installmentsByContract || {});
+        if (list.length > 0) {
+          setSelectedContractId((prev) =>
+            prev && list.some((c) => c.contractId === prev)
+              ? prev
+              : list[0].contractId
+          );
+        }
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadPreNeed();
+  }, [loadPreNeed]);
+
+  useDatabaseSync(loadPreNeed);
+
+  const contract =
+    contracts.find((c) => c.contractId === selectedContractId) ??
+    contracts[0] ??
+    null;
+
+  const installments = contract
+    ? installmentsMap[contract.contractId] || []
+    : [];
+
+  const nextUnpaid = installments.find((r) => r.status !== "PAID") ?? null;
+  const paidCount = installments.filter((r) => r.status === "PAID").length;
+  const pctCompleted =
+    contract && contract.contractPrice > 0
+      ? Math.min(
+          100,
+          Math.round((contract.totalPaid / contract.contractPrice) * 100)
+        )
+      : 0;
+
+  const totalPages = Math.max(1, Math.ceil(installments.length / PAGE_SIZE));
   const startIdx = (page - 1) * PAGE_SIZE;
-  const visibleRows = PRE_NEED_INSTALLMENTS.slice(
-    startIdx,
-    startIdx + PAGE_SIZE
-  );
-  const endIdx = Math.min(startIdx + PAGE_SIZE, PRE_NEED_INSTALLMENTS.length);
+  const visibleRows = installments.slice(startIdx, startIdx + PAGE_SIZE);
+  const endIdx = Math.min(startIdx + PAGE_SIZE, installments.length);
+
+  async function handleToggleReminders() {
+    if (!contract) return;
+    const nextVal = !contract.remindersEnabled;
+    await fetch(`/api/pre-need/${contract.contractId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ remindersEnabled: nextVal }),
+    });
+    emitDatabaseSync("pre-need");
+    await loadPreNeed();
+  }
+
+  async function handleOpenReceipt(row: PreNeedInstallmentRecord) {
+    const key = row.receiptId
+      ? String(row.receiptId)
+      : row.receiptNumber || "";
+    if (!key) return;
+    const res = await fetch(`/api/receipts/${encodeURIComponent(key)}`, {
+      cache: "no-store",
+    });
+    if (res.ok) {
+      const json = (await res.json()) as { receipt: OfficialReceiptRecord };
+      setActiveReceipt(json.receipt);
+    }
+  }
+
+  async function handleUploadSignedCopy(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file || !contract) return;
+    setUploadingDoc(true);
+    setStatusNotice(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("ownerType", "PRE_NEED_CONTRACT");
+      fd.append("ownerId", String(contract.contractId));
+
+      const res = await fetch("/api/documents", {
+        method: "POST",
+        body: fd,
+      });
+      const json = (await res.json()) as { ok: boolean; error?: string };
+      if (!res.ok || !json.ok) {
+        setStatusNotice(json.error || "Document upload failed.");
+        return;
+      }
+      setStatusNotice("Signed agreement copy uploaded & linked in MySQL.");
+      emitDatabaseSync("documents");
+      await loadPreNeed();
+    } finally {
+      setUploadingDoc(false);
+      e.target.value = "";
+    }
+  }
+
+  if (loading) {
+    return (
+      <main className="mx-auto w-full max-w-[1280px] flex-1 px-6 py-[28px] md:px-10">
+        <div className="h-[220px] animate-pulse rounded-[18px] bg-[#a0dbf3]/20" />
+      </main>
+    );
+  }
+
+  if (!contract) {
+    return (
+      <main className="mx-auto w-full max-w-[1280px] flex-1 px-6 py-[48px] text-center md:px-10">
+        <div className="mx-auto max-w-[540px] rounded-[20px] border border-[#a0dbf3] bg-white p-8 shadow-[0_8px_24px_rgba(6,47,88,0.05)]">
+          <h1 className="font-serif text-[26px] font-semibold text-[#062f58]">
+            No Enrolled Pre-Need Contract Yet
+          </h1>
+          <p className="mt-2 font-sans text-[14.5px] leading-[1.6] text-[#475569]">
+            Submit a 36-month Pre-Need inquiry under Funeral Packages, or ask
+            our Mati City Coordinator (ACT-02) to enroll your R.A. 9829
+            administrative contract record.
+          </p>
+          <Link
+            href="/portal/packages"
+            className="mt-6 inline-flex h-[42px] items-center justify-center rounded-[10px] bg-[#062f58] px-6 font-sans text-[14px] font-semibold text-white hover:bg-[#0a5b91]"
+          >
+            Explore 36-Month Pre-Need Packages
+          </Link>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="mx-auto w-full max-w-[1280px] flex-1 px-6 py-[28px] md:px-10">
@@ -31,8 +179,37 @@ export function PreNeedClient() {
           R.A. 9829 Administrative Record Notice:
         </strong>{" "}
         This portal displays your service agreement record linked to your
-        Insurance Commission–authorized pre-need provider.
+        Insurance Commission–authorized provider ({contract.authorizedIssuer}).
       </div>
+
+      {/* Multi-contract selector if customer holds >1 contract */}
+      {contracts.length > 1 && (
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          {contracts.map((c) => (
+            <button
+              key={c.contractId}
+              type="button"
+              onClick={() => {
+                setSelectedContractId(c.contractId);
+                setPage(1);
+              }}
+              className={`cursor-pointer rounded-full px-3.5 py-1 font-mono text-[12px] font-semibold ${
+                c.contractId === contract.contractId
+                  ? "bg-[#062f58] text-white"
+                  : "border border-[#a0dbf3] bg-white text-[#062f58]"
+              }`}
+            >
+              {c.contractNumber}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {statusNotice && (
+        <div className="mt-3 rounded-[12px] border border-[#309a62]/45 bg-[#309a62]/10 px-4 py-2.5 font-sans text-[13px] font-medium text-[#062f58]">
+          {statusNotice}
+        </div>
+      )}
 
       {/* Plan Overview Card */}
       <section className="mt-[16px] rounded-[18px] border border-[#a0dbf3]/80 bg-white p-[26px] shadow-[0_8px_24px_rgba(6,47,88,0.05)]">
@@ -50,10 +227,11 @@ export function PreNeedClient() {
             </div>
             <div>
               <h1 className="font-serif text-[26px] font-semibold leading-[1.2] text-[#062f58] sm:text-[30px]">
-                36-Month Heritage Advance Plan
+                {contract.planTitle}
               </h1>
               <p className="mt-1 font-mono text-[13px] font-medium text-[#0a5b91]">
-                Contract IC-PN-2026-8821
+                Contract {contract.contractNumber} · Enrolled{" "}
+                {contract.enrollmentDate}
               </p>
             </div>
           </div>
@@ -63,7 +241,7 @@ export function PreNeedClient() {
               aria-hidden="true"
               className="inline-block size-[7px] rounded-full bg-[#309a62]"
             />
-            ACTIVE
+            {contract.status}
           </span>
         </div>
 
@@ -75,7 +253,10 @@ export function PreNeedClient() {
                 Total Contract
               </p>
               <p className="mt-1 font-serif text-[24px] font-semibold text-[#062f58]">
-                ₱90,000.00
+                ₱
+                {contract.contractPrice.toLocaleString("en-PH", {
+                  minimumFractionDigits: 2,
+                })}
               </p>
             </div>
             <div>
@@ -83,7 +264,10 @@ export function PreNeedClient() {
                 Paid to Date
               </p>
               <p className="mt-1 font-serif text-[24px] font-semibold text-[#309a62]">
-                ₱31,500.00
+                ₱
+                {contract.totalPaid.toLocaleString("en-PH", {
+                  minimumFractionDigits: 2,
+                })}
               </p>
             </div>
             <div>
@@ -91,25 +275,49 @@ export function PreNeedClient() {
                 Remaining Balance
               </p>
               <p className="mt-1 font-serif text-[24px] font-semibold text-[#0a5b91]">
-                ₱58,500.00
+                ₱
+                {contract.remainingBalance.toLocaleString("en-PH", {
+                  minimumFractionDigits: 2,
+                })}
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-[10px]">
-            <button
-              type="button"
-              onClick={() => setAgreementOpen(true)}
-              className="inline-flex h-[40px] cursor-pointer items-center justify-center rounded-[10px] border border-[#0a5b91]/35 bg-white px-[18px] font-sans text-[13.5px] font-semibold text-[#062f58] transition-colors hover:border-[#0a5b91] hover:bg-[#a0dbf3]/20"
-            >
-              Download Signed Agreement (PDF)
-            </button>
-            <Link
-              href="/portal/checkout"
-              className="inline-flex h-[40px] items-center justify-center rounded-[10px] bg-[#062f58] px-[18px] font-sans text-[13.5px] font-semibold text-white transition-colors hover:bg-[#0a5b91]"
-            >
-              Pay Next Due — ₱3,500.00
-            </Link>
+            {contract.agreementDocumentId ? (
+              <a
+                href={`/api/documents/${contract.agreementDocumentId}`}
+                className="inline-flex h-[40px] items-center justify-center rounded-[10px] border border-[#0a5b91]/35 bg-white px-[16px] font-sans text-[13.5px] font-semibold text-[#062f58] transition-colors hover:border-[#0a5b91] hover:bg-[#a0dbf3]/20"
+              >
+                Download Agreement ({contract.agreementFilename || "PDF"})
+              </a>
+            ) : null}
+
+            <label className="inline-flex h-[40px] cursor-pointer items-center justify-center rounded-[10px] border border-[#a0dbf3] bg-[#a0dbf3]/18 px-[14px] font-sans text-[13px] font-semibold text-[#062f58] hover:bg-[#a0dbf3]/35">
+              {uploadingDoc
+                ? "Uploading..."
+                : contract.agreementDocumentId
+                  ? "Replace Attachment"
+                  : "Upload Signed Agreement"}
+              <input
+                type="file"
+                accept=".pdf,.png,.jpg,.jpeg"
+                onChange={handleUploadSignedCopy}
+                className="sr-only"
+              />
+            </label>
+
+            {nextUnpaid && (
+              <Link
+                href={`/portal/checkout?contractId=${contract.contractId}&installment=${nextUnpaid.installmentNo}`}
+                className="inline-flex h-[40px] items-center justify-center rounded-[10px] bg-[#062f58] px-[18px] font-sans text-[13.5px] font-semibold text-white transition-colors hover:bg-[#0a5b91]"
+              >
+                Pay Installment #{nextUnpaid.installmentNo} — ₱
+                {nextUnpaid.amountDue.toLocaleString("en-PH", {
+                  minimumFractionDigits: 2,
+                })}
+              </Link>
+            )}
           </div>
         </div>
 
@@ -118,12 +326,16 @@ export function PreNeedClient() {
           <div className="h-[9px] w-full overflow-hidden rounded-full bg-[#a0dbf3]/35">
             <div
               className="h-full rounded-full bg-gradient-to-r from-[#0a5b91] to-[#309a62]"
-              style={{ width: "35%" }}
+              style={{ width: `${pctCompleted}%` }}
             />
           </div>
           <div className="mt-[8px] flex items-center justify-between font-sans text-[12.5px]">
-            <span className="font-semibold text-[#062f58]">35% completed</span>
-            <span className="text-[#475569]">11 of 36 installments paid</span>
+            <span className="font-semibold text-[#062f58]">
+              {pctCompleted}% completed
+            </span>
+            <span className="text-[#475569]">
+              {paidCount} of {installments.length} installments paid
+            </span>
           </div>
         </div>
       </section>
@@ -132,7 +344,7 @@ export function PreNeedClient() {
       <section className="mt-[18px] overflow-hidden rounded-[18px] border border-[#a0dbf3]/80 bg-white shadow-[0_8px_24px_rgba(6,47,88,0.05)]">
         <div className="border-b border-[#a0dbf3]/50 px-[24px] py-[16px]">
           <h2 className="font-serif text-[20px] font-semibold text-[#062f58]">
-            Installment Payment Schedule
+            {contract.termMonths}-Month Installment Payment Schedule
           </h2>
         </div>
 
@@ -143,7 +355,7 @@ export function PreNeedClient() {
                 <th className="px-[24px] py-[12px]">INSTALLMENT</th>
                 <th className="px-[16px] py-[12px]">DUE DATE</th>
                 <th className="px-[16px] py-[12px]">AMOUNT DUE</th>
-                <th className="px-[16px] py-[12px]">PAYMENT METHOD</th>
+                <th className="px-[16px] py-[12px]">PAYMENT CHANNEL</th>
                 <th className="px-[16px] py-[12px]">STATUS</th>
                 <th className="px-[24px] py-[12px]">ACTION</th>
               </tr>
@@ -151,10 +363,10 @@ export function PreNeedClient() {
             <tbody className="divide-y divide-[#a0dbf3]/35 font-sans text-[14px]">
               {visibleRows.map((row) => (
                 <tr
-                  key={row.installmentNo}
+                  key={row.installmentId}
                   className={
-                    row.status === "DUE IN 5 DAYS"
-                      ? "bg-[#a0dbf3]/14"
+                    row.status === "DUE_SOON" || row.status === "OVERDUE"
+                      ? "bg-[#a0dbf3]/16"
                       : "hover:bg-[#a0dbf3]/8"
                   }
                 >
@@ -165,40 +377,44 @@ export function PreNeedClient() {
                     {row.dueDate}
                   </td>
                   <td className="px-[16px] py-[12px] font-semibold text-[#062f58]">
-                    {row.amountFormatted}
+                    ₱
+                    {row.amountDue.toLocaleString("en-PH", {
+                      minimumFractionDigits: 2,
+                    })}
                   </td>
                   <td className="px-[16px] py-[12px] text-[#475569]">
-                    {row.method}
+                    {row.paymentChannel || "—"}
                   </td>
                   <td className="px-[16px] py-[12px]">
                     {row.status === "PAID" ? (
                       <span className="inline-flex rounded-full bg-[#309a62]/15 px-[10px] py-[3px] font-sans text-[11.5px] font-bold text-[#309a62]">
                         PAID
                       </span>
-                    ) : row.status === "DUE IN 5 DAYS" ? (
-                      <span className="inline-flex rounded-full border border-amber-200 bg-amber-50 px-[10px] py-[3px] font-sans text-[11.5px] font-bold text-amber-800">
-                        DUE IN 5 DAYS
+                    ) : row.status === "DUE_SOON" ||
+                      row.status === "OVERDUE" ? (
+                      <span className="inline-flex rounded-full border border-[#0a5b91]/40 bg-[#a0dbf3]/35 px-[10px] py-[3px] font-sans text-[11.5px] font-bold text-[#062f58]">
+                        {row.status === "OVERDUE" ? "OVERDUE" : "NEXT DUE"}
                       </span>
                     ) : (
-                      <span className="inline-flex rounded-full bg-[#a0dbf3]/25 px-[10px] py-[3px] font-sans text-[11.5px] font-semibold text-[#0a5b91]">
+                      <span className="inline-flex rounded-full bg-[#a0dbf3]/20 px-[10px] py-[3px] font-sans text-[11.5px] font-semibold text-[#0a5b91]">
                         UPCOMING
                       </span>
                     )}
                   </td>
                   <td className="px-[24px] py-[12px]">
-                    {row.receiptNo ? (
+                    {row.status === "PAID" && row.receiptNumber ? (
                       <button
                         type="button"
-                        onClick={() => setPreviewReceipt(row)}
-                        className="cursor-pointer font-sans text-[13.5px] font-medium text-[#0a5b91] hover:text-[#062f58] hover:underline"
+                        onClick={() => handleOpenReceipt(row)}
+                        className="cursor-pointer font-sans text-[13.5px] font-semibold text-[#0a5b91] hover:text-[#062f58] hover:underline"
                       >
-                        Download Receipt {row.receiptNo}
+                        Print OR {row.receiptNumber}
                       </button>
                     ) : (
                       <Link
-                        href={`/portal/checkout?installment=${row.installmentNo}`}
+                        href={`/portal/checkout?contractId=${contract.contractId}&installment=${row.installmentNo}`}
                         className={`inline-flex h-[30px] items-center justify-center rounded-[8px] px-[14px] font-sans text-[13px] font-semibold transition-colors ${
-                          row.status === "DUE IN 5 DAYS"
+                          row.status === "DUE_SOON" || row.status === "OVERDUE"
                             ? "bg-[#062f58] text-white hover:bg-[#0a5b91]"
                             : "border border-[#0a5b91]/35 bg-white text-[#062f58] hover:border-[#0a5b91] hover:bg-[#a0dbf3]/20"
                         }`}
@@ -219,16 +435,18 @@ export function PreNeedClient() {
             <button
               type="button"
               role="switch"
-              aria-checked={remindersEnabled}
-              onClick={() => setRemindersEnabled((v) => !v)}
+              aria-checked={contract.remindersEnabled}
+              onClick={handleToggleReminders}
               className={`relative inline-flex h-[22px] w-[40px] shrink-0 cursor-pointer items-center rounded-full transition-colors ${
-                remindersEnabled ? "bg-[#309a62]" : "bg-[#94a3b8]"
+                contract.remindersEnabled ? "bg-[#309a62]" : "bg-[#94a3b8]"
               }`}
             >
               <span
                 aria-hidden="true"
                 className={`inline-block size-[16px] rounded-full bg-white shadow-xs transition-transform ${
-                  remindersEnabled ? "translate-x-[20px]" : "translate-x-[4px]"
+                  contract.remindersEnabled
+                    ? "translate-x-[20px]"
+                    : "translate-x-[4px]"
                 }`}
               />
             </button>
@@ -239,7 +457,8 @@ export function PreNeedClient() {
 
           <div className="flex items-center gap-3 font-sans text-[13.5px] text-[#475569]">
             <span>
-              Showing {startIdx + 1}–{endIdx} of {PRE_NEED_INSTALLMENTS.length}
+              Showing {installments.length ? startIdx + 1 : 0}–{endIdx} of{" "}
+              {installments.length}
             </span>
             <div className="inline-flex items-center gap-1">
               <button
@@ -281,126 +500,10 @@ export function PreNeedClient() {
         </div>
       </section>
 
-      {/* Official Receipt Preview Modal */}
-      {previewReceipt && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#062f58]/45 p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="or-preview-title"
-        >
-          <div className="w-full max-w-[400px] rounded-[20px] border border-[#a0dbf3] bg-white p-6 shadow-[0_24px_60px_rgba(6,47,88,0.22)]">
-            <div className="flex items-start justify-between">
-              <div>
-                <p className="font-mono text-[11.5px] font-semibold text-[#0a5b91]">
-                  OFFICIAL RECEIPT PREVIEW
-                </p>
-                <h3
-                  id="or-preview-title"
-                  className="mt-1 font-serif text-[22px] font-semibold text-[#062f58]"
-                >
-                  {previewReceipt.receiptNo}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPreviewReceipt(null)}
-                aria-label="Close receipt preview"
-                className="cursor-pointer rounded-lg p-1 text-[#475569] hover:bg-[#a0dbf3]/20"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="mt-4 divide-y divide-[#a0dbf3]/45 rounded-[12px] border border-[#a0dbf3]/70 bg-[#a0dbf3]/12 px-4 py-2 font-sans text-[13.5px]">
-              <div className="flex justify-between py-2">
-                <span className="text-[#475569]">Payee</span>
-                <span className="font-semibold text-[#062f58]">
-                  MCC Funeral Corp. – Mati
-                </span>
-              </div>
-              <div className="flex justify-between py-2">
-                <span className="text-[#475569]">Contract</span>
-                <span className="font-mono font-semibold text-[#062f58]">
-                  IC-PN-2026-8821
-                </span>
-              </div>
-              <div className="flex justify-between py-2">
-                <span className="text-[#475569]">Installment</span>
-                <span className="font-semibold text-[#062f58]">
-                  {previewReceipt.label} ({previewReceipt.dueDate})
-                </span>
-              </div>
-              <div className="flex justify-between py-2">
-                <span className="text-[#475569]">Channel</span>
-                <span className="font-semibold text-[#062f58]">
-                  {previewReceipt.method}
-                </span>
-              </div>
-              <div className="flex justify-between py-2">
-                <span className="text-[#475569]">Amount Paid</span>
-                <span className="font-serif text-[17px] font-semibold text-[#309a62]">
-                  {previewReceipt.amountFormatted}
-                </span>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setPreviewReceipt(null)}
-              className="mt-5 h-[42px] w-full cursor-pointer rounded-[10px] bg-[#062f58] font-sans text-[14px] font-semibold text-white hover:bg-[#0a5b91]"
-            >
-              Done
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Signed Agreement Summary Modal */}
-      {agreementOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#062f58]/45 p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="agreement-modal-title"
-        >
-          <div className="w-full max-w-[460px] rounded-[20px] border border-[#a0dbf3] bg-white p-6 shadow-[0_24px_60px_rgba(6,47,88,0.22)]">
-            <div className="flex items-start justify-between">
-              <div>
-                <span className="rounded-full bg-[#309a62]/15 px-2.5 py-0.5 font-sans text-[11.5px] font-semibold text-[#309a62]">
-                  R.A. 9829 Administrative Copy
-                </span>
-                <h3
-                  id="agreement-modal-title"
-                  className="mt-2 font-serif text-[22px] font-semibold text-[#062f58]"
-                >
-                  Contract IC-PN-2026-8821
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setAgreementOpen(false)}
-                aria-label="Close agreement dialog"
-                className="cursor-pointer rounded-lg p-1 text-[#475569] hover:bg-[#a0dbf3]/20"
-              >
-                ✕
-              </button>
-            </div>
-            <p className="mt-3 font-sans text-[14px] leading-[1.6] text-[#475569]">
-              Static preview mode: the encrypted PDF copy of your 36-Month
-              Heritage Advance Plan (stored in S3 object storage with AES-256
-              encryption) will download here once connected to backend storage.
-            </p>
-            <button
-              type="button"
-              onClick={() => setAgreementOpen(false)}
-              className="mt-5 h-[42px] w-full cursor-pointer rounded-[10px] bg-[#062f58] font-sans text-[14px] font-semibold text-white hover:bg-[#0a5b91]"
-            >
-              Close Preview
-            </button>
-          </div>
-        </div>
-      )}
+      <PrintableReceiptModal
+        receipt={activeReceipt}
+        onClose={() => setActiveReceipt(null)}
+      />
     </main>
   );
 }

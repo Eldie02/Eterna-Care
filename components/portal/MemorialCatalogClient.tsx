@@ -1,55 +1,112 @@
 "use client";
 
 import Image from "next/image";
-import { FormEvent, useMemo, useState } from "react";
-import {
-  CATALOG_PRODUCTS,
-  type CatalogCategory,
-  type CatalogMaterial,
-  type CatalogProduct,
-} from "@/lib/portal-data";
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { emitDatabaseSync, useDatabaseSync } from "@/lib/utils/client-sync";
+import type {
+  FuneralCaseRecord,
+  MemorialProductRecord,
+  PreNeedContractRecord,
+  ProductCategory,
+  ProductMaterial,
+} from "@/types/domain";
 
-const ALL_CATEGORIES: readonly CatalogCategory[] = [
+const ALL_CATEGORIES: readonly ProductCategory[] = [
   "Caskets",
   "Urns",
   "Gravestones & Plaques",
 ];
 
-const ALL_MATERIALS: readonly CatalogMaterial[] = [
+const ALL_MATERIALS: readonly ProductMaterial[] = [
   "Hardwood",
   "Metal",
   "Marble",
   "Granite",
 ];
 
+function formatStockLabel(qtyAvailable: number): string {
+  if (qtyAvailable <= 0) return "Reserved / Out of Stock";
+  if (qtyAvailable === 1) return "Last 1 Unit Available";
+  return `${qtyAvailable} Units Available`;
+}
+
 export function MemorialCatalogClient() {
+  const [products, setProducts] = useState<MemorialProductRecord[]>([]);
+  const [cases, setCases] = useState<FuneralCaseRecord[]>([]);
+  const [contracts, setContracts] = useState<PreNeedContractRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+
   const [search, setSearch] = useState("");
   const [selectedCategories, setSelectedCategories] = useState<
-    CatalogCategory[]
+    ProductCategory[]
   >([]);
-  const [selectedMaterials, setSelectedMaterials] = useState<CatalogMaterial[]>(
+  const [selectedMaterials, setSelectedMaterials] = useState<ProductMaterial[]>(
     []
   );
   const [minPrice, setMinPrice] = useState("3000");
   const [maxPrice, setMaxPrice] = useState("150000");
-  const [inStockOnly, setInStockOnly] = useState(true);
+  const [inStockOnly, setInStockOnly] = useState(false);
 
-  const [activeProduct, setActiveProduct] = useState<CatalogProduct | null>(
-    null
-  );
+  const [activeProduct, setActiveProduct] =
+    useState<MemorialProductRecord | null>(null);
   const [inscriptionNotes, setInscriptionNotes] = useState("");
-  const [linkedCase, setLinkedCase] = useState(
-    "EC-SVC-2026-0041 · Roberto Santos"
-  );
+  const [selectedLinkValue, setSelectedLinkValue] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [holdConfirmation, setHoldConfirmation] = useState<string | null>(null);
+  const [conflictError, setConflictError] = useState<string | null>(null);
+  const [conflictAlternatives, setConflictAlternatives] = useState<
+    MemorialProductRecord[]
+  >([]);
 
-  function toggleCategory(cat: CatalogCategory) {
+  const loadCatalog = useCallback(async () => {
+    try {
+      const [prodRes, casesRes, pnRes] = await Promise.all([
+        fetch("/api/products", { cache: "no-store" }),
+        fetch("/api/funeral-cases", { cache: "no-store" }),
+        fetch("/api/pre-need", { cache: "no-store" }),
+      ]);
+      if (prodRes.ok) {
+        const pJson = (await prodRes.json()) as {
+          products: MemorialProductRecord[];
+        };
+        setProducts(pJson.products || []);
+      }
+      if (casesRes.ok) {
+        const cJson = (await casesRes.json()) as { cases: FuneralCaseRecord[] };
+        setCases(cJson.cases || []);
+        if (cJson.cases?.length) {
+          setSelectedLinkValue((prev) => prev || `case:${cJson.cases[0].caseId}`);
+        }
+      }
+      if (pnRes.ok) {
+        const pnJson = (await pnRes.json()) as {
+          contracts: PreNeedContractRecord[];
+        };
+        setContracts(pnJson.contracts || []);
+        if (pnJson.contracts?.length) {
+          setSelectedLinkValue(
+            (prev) => prev || `contract:${pnJson.contracts[0].contractId}`
+          );
+        }
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadCatalog();
+  }, [loadCatalog]);
+
+  useDatabaseSync(loadCatalog);
+
+  function toggleCategory(cat: ProductCategory) {
     setSelectedCategories((prev) =>
       prev.includes(cat) ? prev.filter((c) => c !== cat) : [...prev, cat]
     );
   }
 
-  function toggleMaterial(mat: CatalogMaterial) {
+  function toggleMaterial(mat: ProductMaterial) {
     setSelectedMaterials((prev) =>
       prev.includes(mat) ? prev.filter((m) => m !== mat) : [...prev, mat]
     );
@@ -61,7 +118,7 @@ export function MemorialCatalogClient() {
     setSelectedMaterials([]);
     setMinPrice("3000");
     setMaxPrice("150000");
-    setInStockOnly(true);
+    setInStockOnly(false);
   }
 
   const filteredProducts = useMemo(() => {
@@ -69,8 +126,8 @@ export function MemorialCatalogClient() {
     const min = Number(minPrice.replace(/[^0-9.]/g, "")) || 0;
     const max = Number(maxPrice.replace(/[^0-9.]/g, "")) || Infinity;
 
-    return CATALOG_PRODUCTS.filter((item) => {
-      if (inStockOnly && item.stock <= 0) return false;
+    return products.filter((item) => {
+      if (inStockOnly && item.qtyAvailable <= 0) return false;
       if (
         selectedCategories.length > 0 &&
         !selectedCategories.includes(item.category)
@@ -83,15 +140,16 @@ export function MemorialCatalogClient() {
       ) {
         return false;
       }
-      if (item.price < min || item.price > max) return false;
+      if (item.unitPrice < min || item.unitPrice > max) return false;
       if (q) {
         const haystack =
-          `${item.name} ${item.sku} ${item.materialDetail} ${item.category} ${item.description}`.toLowerCase();
+          `${item.productName} ${item.sku} ${item.materialDetail} ${item.category} ${item.description}`.toLowerCase();
         if (!haystack.includes(q)) return false;
       }
       return true;
     });
   }, [
+    products,
     search,
     selectedCategories,
     selectedMaterials,
@@ -100,18 +158,85 @@ export function MemorialCatalogClient() {
     inStockOnly,
   ]);
 
-  function openDrawer(product: CatalogProduct) {
+  function openDrawer(product: MemorialProductRecord) {
     setActiveProduct(product);
     setInscriptionNotes("");
     setHoldConfirmation(null);
+    setConflictError(null);
+    setConflictAlternatives([]);
   }
 
-  function handleRequestHold(event: FormEvent<HTMLFormElement>) {
+  async function handleRequestHold(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!activeProduct) return;
-    setHoldConfirmation(
-      `Reservation hold requested for ${activeProduct.name} (${activeProduct.sku}) linked to ${linkedCase}. Our staff will confirm via SMS — no payment taken at this step.`
-    );
+
+    setSubmitting(true);
+    setHoldConfirmation(null);
+    setConflictError(null);
+    setConflictAlternatives([]);
+
+    let caseId: number | null = null;
+    let contractId: number | null = null;
+    if (selectedLinkValue.startsWith("case:")) {
+      caseId = Number(selectedLinkValue.replace("case:", ""));
+    } else if (selectedLinkValue.startsWith("contract:")) {
+      contractId = Number(selectedLinkValue.replace("contract:", ""));
+    }
+
+    try {
+      const res = await fetch("/api/reservations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          productId: activeProduct.productId,
+          quantity: 1,
+          caseId,
+          contractId,
+          inscriptionNotes,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok: boolean;
+        code?: string;
+        error?: string;
+        reservation?: { reservationCode: string };
+        alternatives?: MemorialProductRecord[];
+      };
+
+      if (res.status === 409 && data.code === "ERR_LAST_UNIT_CONFLICT") {
+        setConflictError(
+          data.error ||
+            "This final unit was just reserved. Select an available alternative SKU below."
+        );
+        setConflictAlternatives(data.alternatives || []);
+        await loadCatalog();
+        return;
+      }
+
+      if (!res.ok || !data.ok) {
+        setConflictError(data.error || "Unable to complete reservation hold.");
+        return;
+      }
+
+      setHoldConfirmation(
+        `Reservation ${data.reservation?.reservationCode} locked in MySQL for ${activeProduct.productName} (${activeProduct.sku}). Inventory updated across Family Portal and ACT-04 Warehouse!`
+      );
+      emitDatabaseSync("inventory");
+      await loadCatalog();
+
+      // Refresh active drawer item stock
+      setActiveProduct((prev) =>
+        prev
+          ? {
+              ...prev,
+              qtyAvailable: Math.max(0, prev.qtyAvailable - 1),
+              qtyReserved: prev.qtyReserved + 1,
+            }
+          : null
+      );
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -123,8 +248,8 @@ export function MemorialCatalogClient() {
             Memorial Catalog
           </h1>
           <p className="mt-1 font-sans text-[14.5px] text-[#475569]">
-            Choose, at your own pace, a resting place and remembrance for your
-            loved one.
+            Live Mati City Menzi warehouse stock with atomic MySQL reservation
+            holds and last-unit protection.
           </p>
         </div>
 
@@ -168,7 +293,8 @@ export function MemorialCatalogClient() {
             </h2>
             {(selectedCategories.length > 0 ||
               selectedMaterials.length > 0 ||
-              search) && (
+              search ||
+              inStockOnly) && (
               <button
                 type="button"
                 onClick={resetFilters}
@@ -307,7 +433,16 @@ export function MemorialCatalogClient() {
 
         {/* Product Grid */}
         <section aria-label="Memorial products">
-          {filteredProducts.length === 0 ? (
+          {loading ? (
+            <div className="grid grid-cols-1 gap-[20px] sm:grid-cols-2 xl:grid-cols-3">
+              {[1, 2, 3, 4, 5, 6].map((n) => (
+                <div
+                  key={n}
+                  className="h-[340px] animate-pulse rounded-[18px] border border-[#a0dbf3]/60 bg-[#a0dbf3]/15"
+                />
+              ))}
+            </div>
+          ) : filteredProducts.length === 0 ? (
             <div className="flex flex-col items-center justify-center rounded-[18px] border border-[#a0dbf3]/80 bg-white px-6 py-16 text-center">
               <p className="font-serif text-[20px] font-semibold text-[#062f58]">
                 No memorial items match your current filters
@@ -325,70 +460,77 @@ export function MemorialCatalogClient() {
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-[20px] sm:grid-cols-2 xl:grid-cols-3">
-              {filteredProducts.map((item) => (
-                <article
-                  key={item.id}
-                  className="flex flex-col overflow-hidden rounded-[18px] border border-[#a0dbf3]/80 bg-white p-[16px] shadow-[0_8px_24px_rgba(6,47,88,0.05)] transition-all hover:border-[#74d0ea] hover:shadow-[0_14px_34px_rgba(6,47,88,0.1)]"
-                >
-                  {/* Actual Studio Product Photo */}
-                  <div className="relative h-[170px] w-full overflow-hidden rounded-[12px] border border-[#a0dbf3]/45 bg-[#a0dbf3]/10">
-                    <Image
-                      src={item.image}
-                      alt={item.imageAlt}
-                      fill
-                      loading="eager"
-                      sizes="(max-width: 768px) 100vw, (max-width: 1280px) 50vw, 340px"
-                      className="object-cover"
-                    />
-                  </div>
-
-                  <div className="mt-[14px] flex flex-1 flex-col justify-between">
-                    <div>
-                      <h3 className="font-sans text-[16px] font-semibold text-[#062f58]">
-                        {item.name}
-                      </h3>
-                      <p className="mt-[3px] font-mono text-[11.5px] text-[#475569]">
-                        {item.sku} · {item.materialDetail} · {item.dimensions}
-                      </p>
-
-                      <div className="mt-[12px] flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-serif text-[20px] font-semibold text-[#062f58]">
-                          {item.priceFormatted}
-                        </span>
-                        <span
-                          className={`rounded-full px-[10px] py-[3px] font-sans text-[11.5px] font-semibold ${
-                            item.limited
-                              ? "border border-amber-200 bg-amber-50 text-amber-800"
-                              : "bg-[#309a62]/15 text-[#309a62]"
-                          }`}
-                        >
-                          {item.stockLabel}
-                        </span>
-                      </div>
-
-                      {item.engraving && (
-                        <p className="mt-[8px] font-sans text-[12px] font-medium text-[#0a5b91]">
-                          Custom Engraving Available
-                        </p>
-                      )}
+              {filteredProducts.map((item) => {
+                const isLowOrOut = item.qtyAvailable <= 1;
+                return (
+                  <article
+                    key={item.productId}
+                    className="flex flex-col overflow-hidden rounded-[18px] border border-[#a0dbf3]/80 bg-white p-[16px] shadow-[0_8px_24px_rgba(6,47,88,0.05)] transition-all hover:border-[#74d0ea] hover:shadow-[0_14px_34px_rgba(6,47,88,0.1)]"
+                  >
+                    <div className="relative h-[170px] w-full overflow-hidden rounded-[12px] border border-[#a0dbf3]/45 bg-[#a0dbf3]/10">
+                      <Image
+                        src={item.imagePath}
+                        alt={item.productName}
+                        fill
+                        loading="eager"
+                        sizes="(max-width: 768px) 100vw, (max-width: 1280px) 50vw, 340px"
+                        className="object-cover"
+                      />
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => openDrawer(item)}
-                      className="mt-[14px] inline-flex h-[40px] w-full cursor-pointer items-center justify-center rounded-[10px] bg-[#062f58] font-sans text-[14px] font-semibold text-white transition-colors hover:bg-[#0a5b91]"
-                    >
-                      View &amp; Reserve
-                    </button>
-                  </div>
-                </article>
-              ))}
+                    <div className="mt-[14px] flex flex-1 flex-col justify-between">
+                      <div>
+                        <h3 className="font-sans text-[16px] font-semibold text-[#062f58]">
+                          {item.productName}
+                        </h3>
+                        <p className="mt-[3px] font-mono text-[11.5px] text-[#475569]">
+                          {item.sku} · {item.materialDetail} · {item.dimensions}
+                        </p>
+
+                        <div className="mt-[12px] flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-serif text-[20px] font-semibold text-[#062f58]">
+                            ₱
+                            {item.unitPrice.toLocaleString("en-PH", {
+                              minimumFractionDigits: 2,
+                            })}
+                          </span>
+                          <span
+                            className={`rounded-full px-[10px] py-[3px] font-sans text-[11.5px] font-semibold ${
+                              item.qtyAvailable <= 0
+                                ? "border border-[#062f58]/30 bg-[#062f58]/10 text-[#062f58]"
+                                : isLowOrOut
+                                  ? "border border-[#0a5b91]/35 bg-[#a0dbf3]/30 text-[#062f58]"
+                                  : "bg-[#309a62]/15 text-[#309a62]"
+                            }`}
+                          >
+                            {formatStockLabel(item.qtyAvailable)}
+                          </span>
+                        </div>
+
+                        {item.engravingAvailable && (
+                          <p className="mt-[8px] font-sans text-[12px] font-medium text-[#0a5b91]">
+                            Custom Engraving Available
+                          </p>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => openDrawer(item)}
+                        className="mt-[14px] inline-flex h-[40px] w-full cursor-pointer items-center justify-center rounded-[10px] bg-[#062f58] font-sans text-[14px] font-semibold text-white transition-colors hover:bg-[#0a5b91]"
+                      >
+                        View &amp; Reserve
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           )}
         </section>
       </div>
 
-      {/* Slide-Over Reservation Drawer (Matches Figma 4:1042) */}
+      {/* Slide-Over Reservation Drawer (Supports TC-08 Last-Unit Conflict Alternatives) */}
       {activeProduct && (
         <div
           className="fixed inset-0 z-50 flex justify-end bg-[#062f58]/40 backdrop-blur-xs"
@@ -402,7 +544,7 @@ export function MemorialCatalogClient() {
           <div className="flex h-full w-full max-w-[430px] flex-col overflow-y-auto border-l border-[#a0dbf3] bg-white p-[28px] shadow-[-16px_0_48px_rgba(6,47,88,0.18)]">
             <div className="flex items-center justify-between">
               <span className="font-sans text-[13.5px] font-semibold text-[#0a5b91]">
-                Selected item
+                Selected Memorial SKU · Bin {activeProduct.warehouseBin}
               </span>
               <button
                 type="button"
@@ -416,8 +558,8 @@ export function MemorialCatalogClient() {
 
             <div className="relative mt-[16px] h-[200px] w-full shrink-0 overflow-hidden rounded-[14px] border border-[#a0dbf3]/60 bg-[#a0dbf3]/10">
               <Image
-                src={activeProduct.image}
-                alt={activeProduct.imageAlt}
+                src={activeProduct.imagePath}
+                alt={activeProduct.productName}
                 fill
                 sizes="380px"
                 className="object-cover"
@@ -428,7 +570,7 @@ export function MemorialCatalogClient() {
               id="drawer-product-title"
               className="mt-[18px] font-serif text-[26px] font-semibold leading-[1.2] text-[#062f58]"
             >
-              {activeProduct.name}
+              {activeProduct.productName}
             </h2>
 
             <p className="mt-[6px] font-mono text-[12.5px] text-[#475569]">
@@ -442,16 +584,19 @@ export function MemorialCatalogClient() {
 
             <div className="mt-[14px] flex items-center justify-between gap-2">
               <span className="font-serif text-[26px] font-semibold text-[#062f58]">
-                {activeProduct.priceFormatted}
+                ₱
+                {activeProduct.unitPrice.toLocaleString("en-PH", {
+                  minimumFractionDigits: 2,
+                })}
               </span>
               <span
                 className={`rounded-full px-[11px] py-[4px] font-sans text-[12px] font-semibold ${
-                  activeProduct.limited
-                    ? "border border-amber-200 bg-amber-50 text-amber-800"
+                  activeProduct.qtyAvailable <= 1
+                    ? "border border-[#0a5b91]/35 bg-[#a0dbf3]/30 text-[#062f58]"
                     : "bg-[#309a62]/15 text-[#309a62]"
                 }`}
               >
-                {activeProduct.stockLabel}
+                {formatStockLabel(activeProduct.qtyAvailable)}
               </span>
             </div>
 
@@ -476,27 +621,36 @@ export function MemorialCatalogClient() {
                 />
               </div>
 
-              <div className="flex flex-col gap-[6px]">
-                <label
-                  htmlFor="drawer-case"
-                  className="font-sans text-[13.5px] font-medium text-[#062f58]"
-                >
-                  Link to active case
-                </label>
-                <select
-                  id="drawer-case"
-                  value={linkedCase}
-                  onChange={(e) => setLinkedCase(e.target.value)}
-                  className="h-[42px] w-full rounded-[10px] border border-[#94a3b8]/80 bg-white px-[13px] font-sans text-[14px] text-[#0f172a] focus:border-[#0a5b91] focus:outline-none focus:ring-2 focus:ring-[#74d0ea]/40"
-                >
-                  <option value="EC-SVC-2026-0041 · Roberto Santos">
-                    EC-SVC-2026-0041 · Roberto Santos
-                  </option>
-                  <option value="IC-PN-2026-8821 · 36-Month Heritage Advance Plan">
-                    IC-PN-2026-8821 · 36-Month Heritage Advance Plan
-                  </option>
-                </select>
-              </div>
+              {(cases.length > 0 || contracts.length > 0) && (
+                <div className="flex flex-col gap-[6px]">
+                  <label
+                    htmlFor="drawer-case"
+                    className="font-sans text-[13.5px] font-medium text-[#062f58]"
+                  >
+                    Link to active case or Pre-Need contract
+                  </label>
+                  <select
+                    id="drawer-case"
+                    value={selectedLinkValue}
+                    onChange={(e) => setSelectedLinkValue(e.target.value)}
+                    className="h-[42px] w-full rounded-[10px] border border-[#94a3b8]/80 bg-white px-[13px] font-sans text-[14px] text-[#0f172a] focus:border-[#0a5b91] focus:outline-none"
+                  >
+                    {cases.map((fc) => (
+                      <option key={fc.caseId} value={`case:${fc.caseId}`}>
+                        {fc.caseNumber} · {fc.deceasedFullName}
+                      </option>
+                    ))}
+                    {contracts.map((c) => (
+                      <option
+                        key={c.contractId}
+                        value={`contract:${c.contractId}`}
+                      >
+                        {c.contractNumber} · {c.planTitle}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {holdConfirmation && (
                 <div
@@ -507,16 +661,53 @@ export function MemorialCatalogClient() {
                 </div>
               )}
 
+              {conflictError && (
+                <div
+                  role="alert"
+                  className="rounded-[12px] border border-[#0a5b91] bg-[#a0dbf3]/25 p-3.5 font-sans text-[13px] leading-[1.5] text-[#062f58]"
+                >
+                  <p className="font-semibold text-[#062f58]">
+                    {conflictError}
+                  </p>
+                  {conflictAlternatives.length > 0 && (
+                    <div className="mt-2.5 flex flex-col gap-2">
+                      <p className="text-[12px] font-semibold text-[#0a5b91]">
+                        Suggested Available Alternatives (TC-08):
+                      </p>
+                      {conflictAlternatives.map((alt) => (
+                        <button
+                          key={alt.productId}
+                          type="button"
+                          onClick={() => openDrawer(alt)}
+                          className="flex cursor-pointer items-center justify-between rounded-[8px] border border-[#74d0ea] bg-white px-3 py-2 text-left text-[12.5px] hover:bg-[#a0dbf3]/15"
+                        >
+                          <span className="font-semibold text-[#062f58]">
+                            {alt.productName} ({alt.sku})
+                          </span>
+                          <span className="font-mono text-[#309a62]">
+                            {alt.qtyAvailable} avail · ₱
+                            {alt.unitPrice.toLocaleString("en-PH")}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <button
                 type="submit"
-                className="inline-flex h-[44px] w-full cursor-pointer items-center justify-center rounded-[10px] bg-[#062f58] font-sans text-[14.5px] font-semibold text-white transition-colors hover:bg-[#0a5b91]"
+                disabled={submitting}
+                className="inline-flex h-[44px] w-full cursor-pointer items-center justify-center rounded-[10px] bg-[#062f58] font-sans text-[14.5px] font-semibold text-white transition-colors hover:bg-[#0a5b91] disabled:opacity-65"
               >
-                Request Reservation Hold
+                {submitting
+                  ? "Locking Inventory Row..."
+                  : "Request Reservation Hold"}
               </button>
 
               <p className="font-sans text-[12.5px] leading-[1.45] text-[#475569]">
-                A hold is confirmed by our staff. No payment is taken at this
-                step.
+                Uses an ACID row lock (SELECT ... FOR UPDATE) in MySQL so two
+                customers can never claim the same final unit.
               </p>
             </form>
           </div>

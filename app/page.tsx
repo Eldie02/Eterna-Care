@@ -28,22 +28,22 @@ const PROBLEM_CARDS = [
   {
     title: "Chapel & Hearse Double-Bookings",
     badge: "Chapel Conflict",
-    badgeStyle: "bg-red-50 text-red-700 border-red-200",
-    dotColor: "bg-red-600",
+    badgeStyle: "bg-[#062f58]/10 text-[#062f58] border-[#062f58]/30",
+    dotColor: "bg-[#062f58]",
     body: "Whiteboards and chat threads fail under 24/7 intake shifts, causing overlapping viewing schedules and last-minute crew reassignments.",
   },
   {
     title: "Unverified Statutory Permits",
     badge: "INTAKE_HOLD_PERMIT",
-    badgeStyle: "bg-amber-50 text-amber-800 border-amber-200 font-mono",
-    dotColor: "bg-amber-600",
+    badgeStyle: "bg-[#a0dbf3]/30 text-[#062f58] border-[#0a5b91]/40 font-mono",
+    dotColor: "bg-[#0a5b91]",
     body: "Missing P.D. 856 death certificate references or unrecorded R.A. 10173 privacy consents stall interments hours before a scheduled service.",
   },
   {
     title: "Fragmented Pre-Need & Walk-In Payments",
     badge: "T-5 Reminder Missed",
-    badgeStyle: "bg-amber-50 text-amber-800 border-amber-200",
-    dotColor: "bg-amber-600",
+    badgeStyle: "bg-[#a0dbf3]/30 text-[#062f58] border-[#0a5b91]/40",
+    dotColor: "bg-[#0a5b91]",
     body: "Manual installment tracking across cash, GCash, and bank transfers leads to unposted receipts, overdue balances, and hours of reconciliation.",
   },
   {
@@ -156,7 +156,7 @@ export default function LandingPage() {
                   Live Mati Desk Demo Ready
                 </span>
                 <span className="font-sans text-[12.5px] text-[#475569]">
-                  3 Chapels · 6 Memorial Items · PayMongo QR Ph
+                  4 Chapels · 6 Memorial Items · PayMongo QR Ph
                 </span>
               </div>
 
@@ -392,12 +392,12 @@ export default function LandingPage() {
                           EC-OR-2026-10482
                         </p>
                         <p className="font-sans text-[12.5px] text-[#475569]">
-                          Maria Lopez · Heritage Plan
+                          Maria Santos · Case EC-SVC-2026-0041
                         </p>
                       </div>
                       <div className="flex flex-col items-end gap-[4px]">
                         <span className="font-sans text-[13px] font-semibold text-[#062f58]">
-                          ₱3,500.00
+                          ₱45,000.00
                         </span>
                         <span className="rounded-full bg-[#309a62]/15 px-[9px] py-[2px] font-sans text-[11px] font-semibold text-[#309a62]">
                           Xero synced
@@ -427,13 +427,13 @@ export default function LandingPage() {
                     <div className="flex items-center justify-between gap-3 px-[16px] py-[12px]">
                       <div>
                         <p className="font-mono text-[12px] font-semibold text-[#062f58]">
-                          EC-260133 · Mendoza
+                          EC-SVC-2026-0043 · Villanueva
                         </p>
                         <p className="font-sans text-[12.5px] text-[#475569]">
                           P.D. 856 Certificate Pending
                         </p>
                       </div>
-                      <span className="rounded-full border border-amber-200 bg-amber-50 px-[9px] py-[2px] font-sans text-[11px] font-semibold text-amber-800">
+                      <span className="rounded-full border border-[#0a5b91]/40 bg-[#a0dbf3]/30 px-[9px] py-[2px] font-sans text-[11px] font-semibold text-[#062f58]">
                         Permit hold
                       </span>
                     </div>
@@ -503,12 +503,12 @@ export default function LandingPage() {
                       />
                       10 Caskets Available
                     </span>
-                    <span className="inline-flex items-center gap-[6px] rounded-full border border-amber-200 bg-amber-50 px-[12px] py-[4px] font-sans text-[12px] font-semibold text-amber-800">
+                    <span className="inline-flex items-center gap-[6px] rounded-full border border-[#0a5b91]/40 bg-[#a0dbf3]/30 px-[12px] py-[4px] font-sans text-[12px] font-semibold text-[#062f58]">
                       <span
                         aria-hidden="true"
-                        className="inline-block size-[6px] rounded-full bg-amber-600"
+                        className="inline-block size-[6px] rounded-full bg-[#0a5b91]"
                       />
-                      Candles Low Stock (4)
+                      Low Stock Alert (1 Unit)
                     </span>
                     <span className="inline-flex items-center rounded-full border border-[#74d0ea]/80 bg-[#a0dbf3]/25 px-[12px] py-[4px] font-sans text-[12px] font-semibold text-[#062f58]">
                       80mm Receipt Ready
