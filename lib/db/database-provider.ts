@@ -98,7 +98,7 @@ declare global {
 }
 
 export function getActiveDatabaseProviderName(): DatabaseProviderName {
-  const raw = (process.env.DATABASE_PROVIDER || "mysql").trim().toLowerCase();
+  const raw = (process.env.DATABASE_PROVIDER || "supabase").trim().toLowerCase();
   if (raw === "mysql") return "mysql";
   if (raw === "supabase" || raw === "postgres" || raw === "postgresql") {
     return "supabase";

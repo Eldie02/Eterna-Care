@@ -114,7 +114,8 @@ export function requireIsoDate(value: unknown, fieldLabel: string): string {
 }
 
 export function handleApiError(err: unknown): NextResponse {
-  if ((err as { digest?: string })?.digest?.startsWith("NEXT_")) {
+  const digest = (err as { digest?: string })?.digest;
+  if (digest?.startsWith("NEXT_") || digest === "HANGING_PROMISE_REJECTION") {
     throw err;
   }
   if (err instanceof ValidationError) {
