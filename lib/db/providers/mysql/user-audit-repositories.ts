@@ -35,6 +35,7 @@ function mapUserRow(row: RowDataPacket): UserRecord {
     permissions: parsePermissions(row.permissions_json),
     fullName: String(row.full_name),
     email: String(row.email),
+    firebaseUid: row.firebase_uid ? String(row.firebase_uid) : null,
     mobileNo: row.mobile_no ? String(row.mobile_no) : null,
     isActive: Boolean(row.is_active),
     lastLoginAt: row.last_login_at ? String(row.last_login_at) : null,
@@ -101,6 +102,38 @@ export class MySQLUserRepository implements UserRepository {
     };
   }
 
+  async findByFirebaseUid(
+    firebaseUid: string
+  ): Promise<UserWithCredentials | null> {
+    const rows = await queryRows<RowDataPacket>(
+      `SELECT u.*, r.actor_code, r.role_name, r.permissions_json
+       FROM users u
+       INNER JOIN roles r ON r.role_id = u.role_id
+       WHERE u.firebase_uid = ?
+       LIMIT 1`,
+      [firebaseUid.trim()]
+    );
+    if (rows.length === 0) return null;
+    const row = rows[0];
+    return {
+      ...mapUserRow(row),
+      passwordHash: String(row.password_hash),
+      failedLoginCount: Number(row.failed_login_count || 0),
+      lockedUntil: row.locked_until ? String(row.locked_until) : null,
+    };
+  }
+
+  async linkFirebaseUid(
+    userId: number,
+    firebaseUid: string
+  ): Promise<UserRecord | null> {
+    await executeStatement(
+      `UPDATE users SET firebase_uid = ? WHERE user_id = ?`,
+      [firebaseUid.trim(), userId]
+    );
+    return this.findById(userId);
+  }
+
   async findById(userId: number): Promise<UserRecord | null> {
     const rows = await queryRows<RowDataPacket>(
       `SELECT u.*, r.actor_code, r.role_name, r.permissions_json
@@ -119,6 +152,7 @@ export class MySQLUserRepository implements UserRepository {
     email: string;
     mobileNo?: string | null;
     passwordHash: string;
+    firebaseUid?: string | null;
   }): Promise<UserRecord> {
     const roleRows = await queryRows<RowDataPacket>(
       `SELECT role_id FROM roles WHERE actor_code = ? LIMIT 1`,
@@ -129,14 +163,15 @@ export class MySQLUserRepository implements UserRepository {
     }
     const roleId = Number(roleRows[0].role_id);
     const res = await executeStatement(
-      `INSERT INTO users (role_id, full_name, email, mobile_no, password_hash, is_active)
-       VALUES (?, ?, ?, ?, ?, 1)`,
+      `INSERT INTO users (role_id, full_name, email, mobile_no, password_hash, firebase_uid, is_active)
+       VALUES (?, ?, ?, ?, ?, ?, 1)`,
       [
         roleId,
         input.fullName.trim(),
         input.email.trim().toLowerCase(),
         input.mobileNo?.trim() || null,
         input.passwordHash,
+        input.firebaseUid?.trim() || null,
       ]
     );
     const created = await this.findById(res.insertId);

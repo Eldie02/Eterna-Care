@@ -52,6 +52,8 @@ export interface UserRepository {
   updateRolePermissions(roleId: number, permissions: string[]): Promise<RoleRecord | null>;
   listUsers(): Promise<UserRecord[]>;
   findByEmailWithCredentials(email: string): Promise<UserWithCredentials | null>;
+  findByFirebaseUid(firebaseUid: string): Promise<UserWithCredentials | null>;
+  linkFirebaseUid(userId: number, firebaseUid: string): Promise<UserRecord | null>;
   findById(userId: number): Promise<UserRecord | null>;
   createUser(input: {
     actorCode: ActorCode;
@@ -59,6 +61,7 @@ export interface UserRepository {
     email: string;
     mobileNo?: string | null;
     passwordHash: string;
+    firebaseUid?: string | null;
   }): Promise<UserRecord>;
   setUserActiveStatus(userId: number, isActive: boolean): Promise<UserRecord | null>;
   updateUserRole(userId: number, actorCode: ActorCode): Promise<UserRecord | null>;

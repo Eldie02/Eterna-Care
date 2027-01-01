@@ -40,6 +40,7 @@ function mapUserRow(row: PgRow): UserRecord {
     permissions: parsePermissions(row.permissions_json),
     fullName: String(row.full_name),
     email: String(row.email),
+    firebaseUid: row.firebase_uid ? String(row.firebase_uid) : null,
     mobileNo: row.mobile_no ? String(row.mobile_no) : null,
     isActive: Boolean(row.is_active),
     lastLoginAt: toNullableIsoStr(row.last_login_at),
@@ -136,6 +137,38 @@ export class PostgresUserRepository implements UserRepository {
     };
   }
 
+  async findByFirebaseUid(
+    firebaseUid: string
+  ): Promise<UserWithCredentials | null> {
+    const rows = await queryRows(
+      `SELECT u.*, r.actor_code, r.role_name, r.permissions_json
+       FROM users u
+       INNER JOIN roles r ON r.role_id = u.role_id
+       WHERE u.firebase_uid = $1
+       LIMIT 1`,
+      [firebaseUid.trim()]
+    );
+    if (rows.length === 0) return null;
+    const row = rows[0];
+    return {
+      ...mapUserRow(row),
+      passwordHash: String(row.password_hash),
+      failedLoginCount: Number(row.failed_login_count || 0),
+      lockedUntil: toNullableIsoStr(row.locked_until),
+    };
+  }
+
+  async linkFirebaseUid(
+    userId: number,
+    firebaseUid: string
+  ): Promise<UserRecord | null> {
+    await executeStatement(
+      `UPDATE users SET firebase_uid = $1 WHERE user_id = $2`,
+      [firebaseUid.trim(), userId]
+    );
+    return this.findById(userId);
+  }
+
   async findById(userId: number): Promise<UserRecord | null> {
     const rows = await queryRows(
       `SELECT u.*, r.actor_code, r.role_name, r.permissions_json
@@ -154,6 +187,7 @@ export class PostgresUserRepository implements UserRepository {
     email: string;
     mobileNo?: string | null;
     passwordHash: string;
+    firebaseUid?: string | null;
   }): Promise<UserRecord> {
     const roleRows = await queryRows(
       `SELECT role_id FROM roles WHERE actor_code = $1 LIMIT 1`,
@@ -164,8 +198,8 @@ export class PostgresUserRepository implements UserRepository {
     }
     const roleId = Number(roleRows[0].role_id);
     const res = await executeStatement(
-      `INSERT INTO users (role_id, full_name, email, mobile_no, password_hash, is_active)
-       VALUES ($1, $2, $3, $4, $5, TRUE)
+      `INSERT INTO users (role_id, full_name, email, mobile_no, password_hash, firebase_uid, is_active)
+       VALUES ($1, $2, $3, $4, $5, $6, TRUE)
        RETURNING user_id`,
       [
         roleId,
@@ -173,6 +207,7 @@ export class PostgresUserRepository implements UserRepository {
         input.email.trim().toLowerCase(),
         input.mobileNo?.trim() || null,
         input.passwordHash,
+        input.firebaseUid?.trim() || null,
       ]
     );
     const created = await this.findById(Number(res.rows[0].user_id));

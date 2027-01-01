@@ -8,10 +8,13 @@
     "start": "next start",
     "lint": "eslint",
     "db:reset": "node database/apply-db.mjs",
-    "db:reset:supabase": "node database/apply-supabase.mjs"
+    "db:reset:supabase": "node database/apply-supabase.mjs",
+    "auth:seed:firebase": "node scripts/seed-firebase-auth.mjs"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
+    "firebase": "13.5.1",
+    "firebase-admin": "14.7.0",
     "mysql2": "^3.27.0",
     "next": "16.5.3",
     "pg": "8.23.1",

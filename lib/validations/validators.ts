@@ -125,6 +125,18 @@ export function handleApiError(err: unknown): NextResponse {
   }
 
   const typed = err as { code?: string; message?: string };
+  if (typed?.code === "ERR_FIREBASE_ADMIN_NOT_CONFIGURED") {
+    return NextResponse.json(
+      {
+        ok: false,
+        code: "ERR_FIREBASE_ADMIN_NOT_CONFIGURED",
+        error:
+          typed.message ||
+          "Firebase Admin credentials are not configured on the server.",
+      },
+      { status: 503 }
+    );
+  }
   if (typed?.code === "ERR_DUP_CONTRACT_REF") {
     return NextResponse.json(
       {

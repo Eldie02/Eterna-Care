@@ -86,11 +86,35 @@ async function createDbHarness() {
   };
 }
 
+async function getFirebaseIdToken(mode, email, password) {
+  const apiKey = process.env.NEXT_PUBLIC_FIREBASE_API_KEY?.trim();
+  if (!apiKey) return null;
+  const endpoint =
+    mode === "signup"
+      ? `https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${encodeURIComponent(apiKey)}`
+      : `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(apiKey)}`;
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password, returnSecureToken: true }),
+  });
+  const payload = await res.json();
+  if (!res.ok || !payload.idToken) {
+    return null;
+  }
+  return String(payload.idToken);
+}
+
 async function loginAs(email, password = "EternaCare@2026") {
+  const idToken = await getFirebaseIdToken("signin", email, password);
   const res = await fetch(`${BASE}/api/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify(
+      idToken
+        ? { email, idToken }
+        : { email, clientAuthFailed: true }
+    ),
   });
   const data = await res.json();
   const setCookie = res.headers.get("set-cookie") || "";
@@ -167,14 +191,16 @@ async function main() {
     });
 
     await test(`Auth: new family registration persists in ${db.provider} and issues session`, async () => {
+      const regEmail = "elena.reyes.test@example.com";
+      const regToken = await getFirebaseIdToken("signup", regEmail, "TestUser@2026");
       const reg = await api("/api/auth/register", {
         method: "POST",
         body: {
+          idToken: regToken,
           fullName: "Elena Reyes",
-          email: "elena.reyes.test@example.com",
+          email: regEmail,
           mobileNo: "+63 917 888 1234",
           addressBarangay: "Brgy. Central",
-          password: "TestUser@2026",
           dpaConsent: true,
         },
       });

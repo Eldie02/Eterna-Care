@@ -1,5 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getRepositories } from "@/lib/db/database-provider";
+import {
+  getAdminAuth,
+  isFirebaseAdminConfigured,
+} from "@/lib/firebase/admin";
 import { extractClientIp, requireApiAuth } from "@/lib/auth/auth-service";
 import {
   ValidationError,
@@ -38,6 +42,17 @@ export async function PATCH(
       );
     }
 
+    let firebaseUid = updated.firebaseUid ?? null;
+    if (!firebaseUid && isFirebaseAdminConfigured()) {
+      const fbUser = await getAdminAuth()
+        .getUserByEmail(updated.email)
+        .catch(() => null);
+      if (fbUser) {
+        firebaseUid = fbUser.uid;
+        await repos.users.linkFirebaseUid(targetUserId, firebaseUid);
+      }
+    }
+
     if (typeof body.isActive === "boolean") {
       if (!body.isActive && targetUserId === auth.session.user.userId) {
         throw new ValidationError(
@@ -48,11 +63,23 @@ export async function PATCH(
         targetUserId,
         body.isActive
       );
+      if (firebaseUid && isFirebaseAdminConfigured()) {
+        const adminAuth = getAdminAuth();
+        await adminAuth.updateUser(firebaseUid, { disabled: !body.isActive });
+        if (!body.isActive) {
+          await adminAuth.revokeRefreshTokens(firebaseUid).catch(() => undefined);
+        }
+      }
     }
 
     if (body.actorCode !== undefined) {
       const nextActor = requireEnum(body.actorCode, ACTOR_CODES, "Actor role");
       updated = await repos.users.updateUserRole(targetUserId, nextActor);
+      if (firebaseUid && isFirebaseAdminConfigured()) {
+        await getAdminAuth().setCustomUserClaims(firebaseUid, {
+          actorCode: nextActor,
+        });
+      }
     }
 
     await repos.auditLogs.appendAuditLog({
@@ -65,6 +92,7 @@ export async function PATCH(
       details: {
         isActive: updated?.isActive,
         actorCode: updated?.actorCode,
+        firebaseUid,
       },
       ipAddress: extractClientIp(request),
     });

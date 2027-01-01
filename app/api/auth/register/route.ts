@@ -1,6 +1,11 @@
+import crypto from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { getRepositories } from "@/lib/db/database-provider";
 import { hashPassword } from "@/lib/auth/password";
+import {
+  FirebaseAdminNotConfiguredError,
+  getAdminAuth,
+} from "@/lib/firebase/admin";
 import {
   checkRateLimit,
   extractClientIp,
@@ -38,28 +43,46 @@ export async function POST(request: NextRequest) {
     const body = (await request.json()) as Record<string, unknown>;
 
     const fullName = requireString(body.fullName, "Full name", 140);
-    const email = requireEmail(body.email);
     const mobileNo = requirePhone(body.mobileNo);
     const addressBarangay =
       optionalString(body.addressBarangay, 150) || "Brgy. Menzi";
     const cityMunicipality =
       optionalString(body.cityMunicipality, 120) || "Mati City, Davao Oriental";
-    const password = requireString(body.password, "Password", 128);
 
-    if (password.length < 8) {
-      throw new ValidationError(
-        "Password must contain at least 8 characters."
-      );
-    }
     if (body.dpaConsent !== true) {
       throw new ValidationError(
         "You must accept the R.A. 10173 Data Privacy consent notice to register."
       );
     }
 
+    const idToken = requireString(body.idToken, "Firebase ID token", 4096);
+
+    const adminAuth = getAdminAuth();
+    let decoded: Awaited<ReturnType<typeof adminAuth.verifyIdToken>>;
+    try {
+      decoded = await adminAuth.verifyIdToken(idToken, true);
+    } catch (err) {
+      if (err instanceof FirebaseAdminNotConfiguredError) {
+        throw err;
+      }
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "ERR_INVALID_ID_TOKEN",
+          error: "Invalid or expired Firebase authentication token.",
+        },
+        { status: 401 }
+      );
+    }
+
+    const email = requireEmail(decoded.email || body.email);
     const repos = getRepositories();
-    const existing = await repos.users.findByEmailWithCredentials(email);
-    if (existing) {
+
+    const [existingByUid, existingByEmail] = await Promise.all([
+      repos.users.findByFirebaseUid(decoded.uid),
+      repos.users.findByEmailWithCredentials(email),
+    ]);
+    if (existingByUid || existingByEmail) {
       return NextResponse.json(
         {
           ok: false,
@@ -70,14 +93,22 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const passwordHash = await hashPassword(password);
+    // Store a non-usable random hash so NOT NULL password_hash remains satisfied; Firebase owns password verification.
+    const passwordHash = await hashPassword(crypto.randomUUID());
+
+    // Security invariant: public registration ALWAYS assigns ACT-01 (ignore any client-supplied role).
     const user = await repos.users.createUser({
       actorCode: "ACT-01",
       fullName,
       email,
       mobileNo,
       passwordHash,
+      firebaseUid: decoded.uid,
     });
+
+    await adminAuth
+      .setCustomUserClaims(decoded.uid, { actorCode: "ACT-01" })
+      .catch(() => undefined);
 
     const existingCustomer = await repos.customers.findByEmail(email);
     const customer = existingCustomer
@@ -111,7 +142,13 @@ export async function POST(request: NextRequest) {
       actionCode: "FAMILY_ACCOUNT_REGISTERED",
       entityTable: "customers",
       entityRef: `CUST-${customer.customerId}`,
-      details: { email, addressBarangay, dpaConsent: true },
+      details: {
+        email,
+        addressBarangay,
+        dpaConsent: true,
+        authProvider: "firebase",
+        firebaseUid: decoded.uid,
+      },
       ipAddress: ip,
     });
 

@@ -62,6 +62,7 @@ CREATE TABLE public.users (
   role_id INTEGER NOT NULL CONSTRAINT fk_users_role REFERENCES public.roles (role_id) ON UPDATE CASCADE,
   full_name VARCHAR(140) NOT NULL,
   email VARCHAR(160) NOT NULL CONSTRAINT uk_users_email UNIQUE,
+  firebase_uid TEXT DEFAULT NULL CONSTRAINT uk_users_firebase_uid UNIQUE,
   mobile_no VARCHAR(32) DEFAULT NULL,
   password_hash VARCHAR(255) NOT NULL,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,

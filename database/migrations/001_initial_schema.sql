@@ -60,6 +60,7 @@ CREATE TABLE `users` (
   `role_id` INT UNSIGNED NOT NULL,
   `full_name` VARCHAR(140) NOT NULL,
   `email` VARCHAR(160) NOT NULL,
+  `firebase_uid` VARCHAR(128) DEFAULT NULL,
   `mobile_no` VARCHAR(32) DEFAULT NULL,
   `password_hash` VARCHAR(255) NOT NULL,
   `is_active` TINYINT(1) NOT NULL DEFAULT 1,
@@ -70,6 +71,7 @@ CREATE TABLE `users` (
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`user_id`),
   UNIQUE KEY `uk_users_email` (`email`),
+  UNIQUE KEY `uk_users_firebase_uid` (`firebase_uid`),
   KEY `idx_users_role_id` (`role_id`),
   CONSTRAINT `fk_users_role` FOREIGN KEY (`role_id`) REFERENCES `roles` (`role_id`) ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

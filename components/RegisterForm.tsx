@@ -3,6 +3,12 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useMemo, useState } from "react";
+import {
+  createUserWithEmailAndPassword,
+  signOut,
+  updateProfile,
+} from "firebase/auth";
+import { getFirebaseClientAuth } from "@/lib/firebase/client";
 
 function computePasswordStrength(pw: string): {
   score: number;
@@ -55,6 +61,14 @@ export function RegisterForm() {
       return;
     }
 
+    if (mobile.replace(/\D/g, "").length < 7) {
+      setNotice({
+        type: "error",
+        text: "Mobile number must contain at least 7 digits.",
+      });
+      return;
+    }
+
     if (password.length < 8) {
       setNotice({
         type: "error",
@@ -75,16 +89,63 @@ export function RegisterForm() {
     setNotice(null);
 
     try {
+      const fullName = `${firstName.trim()} ${lastName.trim()}`;
+      const trimmedEmail = email.trim();
+      const auth = getFirebaseClientAuth();
+
+      let idToken: string;
+      try {
+        const credential = await createUserWithEmailAndPassword(
+          auth,
+          trimmedEmail,
+          password
+        );
+        await updateProfile(credential.user, { displayName: fullName }).catch(
+          () => undefined
+        );
+        idToken = await credential.user.getIdToken();
+      } catch (fbErr) {
+        const code = (fbErr as { code?: string })?.code || "";
+        if (code === "auth/email-already-in-use") {
+          setNotice({
+            type: "error",
+            text: "An account with this email address is already registered. Please sign in instead.",
+          });
+        } else if (code === "auth/weak-password") {
+          setNotice({
+            type: "error",
+            text: "Password is too weak. Please use at least 8 characters.",
+          });
+        } else if (code === "auth/invalid-email") {
+          setNotice({
+            type: "error",
+            text: "Please enter a valid email address.",
+          });
+        } else if (code === "auth/operation-not-allowed") {
+          setNotice({
+            type: "error",
+            text: "Email/Password sign-in is not enabled yet in Firebase Console → Authentication → Sign-in method.",
+          });
+        } else {
+          setNotice({
+            type: "error",
+            text: "Unable to create Firebase Auth account. Please try again.",
+          });
+        }
+        setSubmitting(false);
+        return;
+      }
+
       const res = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          fullName: `${firstName.trim()} ${lastName.trim()}`,
-          email: email.trim(),
+          idToken,
+          fullName,
+          email: trimmedEmail,
           mobileNo: mobile.trim(),
           addressBarangay: addressBarangay.trim() || "Brgy. Menzi",
           cityMunicipality: "Mati City, Davao Oriental",
-          password,
           dpaConsent: consent,
         }),
       });
@@ -95,6 +156,7 @@ export function RegisterForm() {
       };
 
       if (!res.ok || !data.ok) {
+        await signOut(auth).catch(() => undefined);
         setNotice({
           type: "error",
           text: data.error || "Unable to complete registration.",
@@ -105,14 +167,14 @@ export function RegisterForm() {
 
       setNotice({
         type: "success",
-        text: "Family Portal account registered in MySQL. Redirecting to your sanctuary dashboard...",
+        text: "Family Portal account registered. Redirecting to your sanctuary dashboard...",
       });
       router.push(data.redirectTo || "/portal");
       router.refresh();
     } catch {
       setNotice({
         type: "error",
-        text: "Unable to connect to EternaCare database server.",
+        text: "Unable to connect to EternaCare registration server.",
       });
       setSubmitting(false);
     }
@@ -334,7 +396,7 @@ export function RegisterForm() {
           disabled={submitting}
           className="mt-1 inline-flex h-[48px] w-full cursor-pointer items-center justify-center rounded-[10px] bg-[#062f58] px-6 font-sans text-[15px] font-semibold text-white shadow-[0_8px_20px_rgba(6,47,88,0.18)] transition-colors hover:bg-[#0a5b91] disabled:cursor-wait disabled:opacity-70"
         >
-          {submitting ? "Creating MySQL Account..." : "Create EternaCare Account"}
+          {submitting ? "Creating EternaCare Account..." : "Create EternaCare Account"}
         </button>
       </form>
 

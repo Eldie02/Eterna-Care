@@ -1,6 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getRepositories } from "@/lib/db/database-provider";
 import {
+  getAdminAuth,
+  isFirebaseAdminConfigured,
+} from "@/lib/firebase/admin";
+import {
   clearAuthSessionCookie,
   extractClientIp,
   getSessionFromRequest,
@@ -13,6 +17,18 @@ export async function POST(request: NextRequest) {
     if (session) {
       const repos = getRepositories();
       await repos.users.revokeSession(session.sessionId);
+
+      const firebaseUid =
+        session.user.firebaseUid ||
+        (await repos.users.findById(session.user.userId))?.firebaseUid ||
+        null;
+
+      if (firebaseUid && isFirebaseAdminConfigured()) {
+        await getAdminAuth()
+          .revokeRefreshTokens(firebaseUid)
+          .catch(() => undefined);
+      }
+
       await repos.auditLogs.appendAuditLog({
         userId: session.user.userId,
         actorName: session.user.fullName,

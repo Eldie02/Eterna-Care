@@ -3,6 +3,12 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
+import {
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signOut,
+} from "firebase/auth";
+import { getFirebaseClientAuth } from "@/lib/firebase/client";
 
 type PortalRole = "staff" | "family";
 
@@ -78,10 +84,66 @@ export function LoginForm() {
     setNotice(null);
 
     try {
+      const trimmedEmail = email.trim();
+      const auth = getFirebaseClientAuth();
+
+      let idToken: string | null = null;
+      try {
+        const credential = await signInWithEmailAndPassword(
+          auth,
+          trimmedEmail,
+          password
+        );
+        idToken = await credential.user.getIdToken();
+      } catch (fbErr) {
+        const code = (fbErr as { code?: string })?.code || "";
+        if (code === "auth/user-disabled") {
+          setNotice({
+            type: "error",
+            text: "This EternaCare account has been deactivated by an administrator.",
+          });
+          setSubmitting(false);
+          return;
+        }
+        if (code === "auth/operation-not-allowed") {
+          setNotice({
+            type: "error",
+            text: "Email/Password sign-in is not enabled yet in Firebase Console → Authentication → Sign-in method.",
+          });
+          setSubmitting(false);
+          return;
+        }
+        if (code === "auth/too-many-requests") {
+          setNotice({
+            type: "error",
+            text: "Too many sign-in attempts. Please wait a few minutes before trying again.",
+          });
+          setSubmitting(false);
+          return;
+        }
+
+        // Report failed credential attempt to server so rate limits & audit logs remain active
+        const failRes = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: trimmedEmail, clientAuthFailed: true }),
+        });
+        const failData = (await failRes.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        setNotice({
+          type: "error",
+          text:
+            failData.error || "Invalid email address or password.",
+        });
+        setSubmitting(false);
+        return;
+      }
+
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email.trim(), password }),
+        body: JSON.stringify({ idToken, email: trimmedEmail }),
       });
       const data = (await res.json()) as {
         ok: boolean;
@@ -90,6 +152,7 @@ export function LoginForm() {
       };
 
       if (!res.ok || !data.ok) {
+        await signOut(auth).catch(() => undefined);
         setNotice({
           type: "error",
           text: data.error || "Sign-in failed. Please check your credentials.",
@@ -106,17 +169,51 @@ export function LoginForm() {
     } catch {
       setNotice({
         type: "error",
-        text: "Unable to connect to EternaCare MySQL server. Verify XAMPP MySQL is running.",
+        text: "Unable to connect to EternaCare authentication services. Verify Firebase and Supabase configuration.",
       });
       setSubmitting(false);
     }
   }
 
-  function handleForgotPassword() {
-    setNotice({
-      type: "info",
-      text: "Reach the 24/7 Mati City System Administrator at care@eternacare.ph or +63 917 000 0000 for identity-verified credential reset.",
-    });
+  async function handleForgotPassword() {
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setNotice({
+        type: "error",
+        text: "Enter your registered email address first, then click Forgot password? to receive a reset link.",
+      });
+      return;
+    }
+
+    setSubmitting(true);
+    setNotice(null);
+    try {
+      await sendPasswordResetEmail(getFirebaseClientAuth(), trimmedEmail);
+      setNotice({
+        type: "success",
+        text: `Password reset email sent to ${trimmedEmail}. Check your inbox (and spam folder) to set a new password.`,
+      });
+    } catch (fbErr) {
+      const code = (fbErr as { code?: string })?.code || "";
+      if (code === "auth/invalid-email") {
+        setNotice({
+          type: "error",
+          text: "Please enter a valid email address.",
+        });
+      } else if (code === "auth/too-many-requests") {
+        setNotice({
+          type: "error",
+          text: "Too many password reset requests. Please wait before trying again.",
+        });
+      } else {
+        setNotice({
+          type: "error",
+          text: "Unable to send password reset email. Verify Email/Password auth is enabled in Firebase Console.",
+        });
+      }
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -177,7 +274,7 @@ export function LoginForm() {
               htmlFor="login-staff-role"
               className="font-sans text-[13.5px] font-semibold text-[#062f58]"
             >
-              Staff workspace role (auto-fills seeded MySQL account)
+              Staff workspace role (auto-fills seeded demo account)
             </label>
             <select
               id="login-staff-role"
@@ -344,7 +441,7 @@ export function LoginForm() {
           disabled={submitting}
           className="mt-1 inline-flex h-[48px] w-full cursor-pointer items-center justify-center rounded-[10px] bg-[#062f58] px-6 font-sans text-[15px] font-semibold text-white shadow-[0_8px_20px_rgba(6,47,88,0.18)] transition-colors hover:bg-[#0a5b91] disabled:cursor-wait disabled:opacity-70"
         >
-          {submitting ? "Verifying MySQL Session..." : "Sign in to EternaCare"}
+          {submitting ? "Verifying Firebase Session..." : "Sign in to EternaCare"}
         </button>
 
         {/* Quick Demo Credential Strip */}

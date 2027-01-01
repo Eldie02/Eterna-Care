@@ -4,6 +4,11 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { FormEvent, useCallback, useEffect, useState } from "react";
+import { signOut } from "firebase/auth";
+import {
+  getFirebaseClientAuth,
+  isFirebaseClientConfigured,
+} from "@/lib/firebase/client";
 import { emitDatabaseSync, useDatabaseSync } from "@/lib/utils/client-sync";
 import type {
   CustomerRecord,
@@ -115,7 +120,7 @@ export function PortalNavbar() {
       setProfileNotice(data.error || "Failed to update profile.");
       return;
     }
-    setProfileNotice("Customer profile updated in MySQL.");
+    setProfileNotice("Customer profile updated.");
     emitDatabaseSync("customer");
     await refreshNavbarData();
   }
@@ -129,6 +134,9 @@ export function PortalNavbar() {
 
   async function handleSignOut() {
     await fetch("/api/auth/logout", { method: "POST" });
+    if (isFirebaseClientConfigured()) {
+      await signOut(getFirebaseClientAuth()).catch(() => undefined);
+    }
     router.push("/login");
     router.refresh();
   }
@@ -342,7 +350,7 @@ export function PortalNavbar() {
             <div className="flex items-center justify-between border-b border-[#a0dbf3]/60 pb-4">
               <div>
                 <p className="font-mono text-[11px] font-semibold text-[#0a5b91]">
-                  MODULE H · PERSISTENT MYSQL OUTBOX
+                  MODULE H · PERSISTENT NOTIFICATION OUTBOX
                 </p>
                 <h2
                   id="family-notif-drawer-title"

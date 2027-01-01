@@ -1,6 +1,8 @@
+import crypto from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { getRepositories } from "@/lib/db/database-provider";
 import { hashPassword } from "@/lib/auth/password";
+import { getAdminAuth } from "@/lib/firebase/admin";
 import { extractClientIp, requireApiAuth } from "@/lib/auth/auth-service";
 import {
   ValidationError,
@@ -61,14 +63,53 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const passwordHash = await hashPassword(password);
-    const created = await repos.users.createUser({
-      actorCode,
-      fullName,
-      email,
-      mobileNo,
-      passwordHash,
-    });
+    const adminAuth = getAdminAuth();
+    let firebaseUid: string;
+    let createdInFirebase = false;
+
+    try {
+      const fbUser = await adminAuth.createUser({
+        email,
+        password,
+        displayName: fullName,
+        disabled: false,
+      });
+      firebaseUid = fbUser.uid;
+      createdInFirebase = true;
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code === "auth/email-already-exists") {
+        const existingFb = await adminAuth.getUserByEmail(email);
+        await adminAuth.updateUser(existingFb.uid, {
+          password,
+          displayName: fullName,
+          disabled: false,
+        });
+        firebaseUid = existingFb.uid;
+      } else {
+        throw err;
+      }
+    }
+
+    await adminAuth.setCustomUserClaims(firebaseUid, { actorCode });
+
+    let created;
+    try {
+      const passwordHash = await hashPassword(crypto.randomUUID());
+      created = await repos.users.createUser({
+        actorCode,
+        fullName,
+        email,
+        mobileNo,
+        passwordHash,
+        firebaseUid,
+      });
+    } catch (dbErr) {
+      if (createdInFirebase) {
+        await adminAuth.deleteUser(firebaseUid).catch(() => undefined);
+      }
+      throw dbErr;
+    }
 
     if (actorCode === "ACT-01") {
       await repos.customers.createCustomer({
@@ -88,7 +129,7 @@ export async function POST(request: NextRequest) {
       actionCode: "USER_PROVISIONED",
       entityTable: "users",
       entityRef: created.email,
-      details: { provisionedRole: actorCode, fullName },
+      details: { provisionedRole: actorCode, fullName, firebaseUid },
       ipAddress: extractClientIp(request),
     });
 

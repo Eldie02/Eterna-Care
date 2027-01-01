@@ -18,6 +18,7 @@ export interface UserRecord {
   permissions: string[];
   fullName: string;
   email: string;
+  firebaseUid?: string | null;
   mobileNo: string | null;
   isActive: boolean;
   lastLoginAt: string | null;

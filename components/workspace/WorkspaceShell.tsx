@@ -4,6 +4,11 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { ReactNode, useEffect, useState } from "react";
+import { signOut } from "firebase/auth";
+import {
+  getFirebaseClientAuth,
+  isFirebaseClientConfigured,
+} from "@/lib/firebase/client";
 import type { ActorCode, UserRecord } from "@/types/domain";
 
 interface RoleNavItem {
@@ -119,6 +124,9 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
 
   async function handleSignOut() {
     await fetch("/api/auth/logout", { method: "POST" });
+    if (isFirebaseClientConfigured()) {
+      await signOut(getFirebaseClientAuth()).catch(() => undefined);
+    }
     router.push("/login");
     router.refresh();
   }
@@ -256,7 +264,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
               <span className="inline-block size-[7px] rounded-full bg-[#309a62]" />
               Menzi, Mati City
             </span>
-            <span className="font-mono text-[10px] text-[#74d0ea]">MySQL</span>
+            <span className="font-mono text-[10px] text-[#74d0ea]">Supabase</span>
           </div>
           <p className="mt-1 font-sans text-[11px] leading-[1.45] text-[#a0dbf3]/85">
             R.A. 10173 Server RBAC Active
@@ -325,7 +333,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
           <div className="flex shrink-0 items-center gap-3">
             <span className="hidden items-center gap-1.5 rounded-full border border-[#309a62]/40 bg-[#309a62]/10 px-3 py-1 font-sans text-[12px] font-semibold text-[#062f58] md:inline-flex">
               <span aria-hidden="true" className="inline-block size-[7px] rounded-full bg-[#309a62]" />
-              XAMPP MySQL Live
+              Supabase + Firebase Auth
             </span>
             <div className="hidden border-l border-[#a0dbf3]/70 pl-3 text-right leading-tight sm:block">
               <p className="font-sans text-[13px] font-semibold text-[#062f58]">
