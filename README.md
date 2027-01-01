@@ -1,36 +1,91 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# EternaCare — Funeral Service and Memorial Management System
 
-## Getting Started
+> **"Care Beyond a Lifetime."**  
+> **Organization:** MCC Funeral Corporation — Brgy. Menzi, Mati City, Davao Oriental, Philippines  
+> **Course:** ITP-133 – System Integration and Architecture  
+> **Group:** Coach Mavs (Peejay Perucho, Janne Denzelle P. Tagupa, Leopoldo Dumadangon III, Christian Ace Acpac, Khen Lesther Bedia)
 
-First, run the development server:
+EternaCare is a database-driven web application for managing funeral arrangements, bereaved family inquiries, R.A. 9829 Pre-Need service agreements and 36-month installment schedules, memorial product reservations, inventory & supplier purchase orders, official 80mm receipts, and customer notifications.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+---
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Technology Stack
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- **Frontend & Server:** Next.js 16 (`cacheComponents: true`, `proxy.ts`), React 19, TypeScript, Tailwind CSS v4
+- **Database:** Supabase PostgreSQL (27-table 3NF schema with RLS enabled; local XAMPP MySQL fallback preserved via repository abstraction)
+- **Authentication:** Firebase Authentication (Email/Password + ID token verification via `firebase-admin`) paired with server-backed `HttpOnly` `ec_session` HMAC cookies and 5-actor RBAC
+- **Document Storage:** Supabase Storage private bucket (`eternacare-documents`) for Pre-Need agreements & attachments
+- **Hosting:** Vercel (Next.js 16 SSR, Route Handlers, and `proxy.ts`)
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+---
 
-## Learn More
+## Five Application Actors & Demo Accounts
 
-To learn more about Next.js, take a look at the following resources:
+All seeded demo accounts share the password **`EternaCare@2026`**:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+| Actor | Role | Demo Email | Default Workspace |
+| --- | --- | --- | --- |
+| `ACT-01` | Bereaved Family / Pre-Need Planholder | `maria.santos@example.com` | `/portal` |
+| `ACT-02` | Funeral Operations (Director & Intake) | `director@mccfuneral.ph` / `intake@mccfuneral.ph` | `/workspace/operations` |
+| `ACT-03` | Finance & Cashier | `cashier@mccfuneral.ph` | `/workspace/finance` |
+| `ACT-04` | Inventory & Procurement | `inventory@mccfuneral.ph` | `/workspace/inventory` |
+| `ACT-05` | General Manager / System Admin | `gm@mccfuneral.ph` | `/workspace/admin` |
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+---
 
-## Deploy on Vercel
+## Local Setup
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+1. **Install dependencies:**
+   ```bash
+   npm install
+   ```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+2. **Configure environment variables:**
+   Copy `.env.example` to `.env.local` (gitignored) and fill in your Supabase Pooler `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, Firebase Web SDK (`NEXT_PUBLIC_FIREBASE_*`), and Firebase Admin (`FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`).
+
+3. **Initialize Supabase schema & seeds** *(skip if your shared Supabase database is already seeded)*:
+   ```bash
+   npm run db:reset:supabase
+   ```
+
+4. **Seed & link Firebase Auth demo accounts:**
+   Ensure **Email/Password** is enabled in Firebase Console (`Authentication -> Sign-in method`), then run:
+   ```bash
+   npm run auth:seed:firebase
+   ```
+
+5. **Run the development server:**
+   ```bash
+   npm run dev
+   ```
+   Open [http://localhost:3000](http://localhost:3000).
+
+---
+
+## Useful Scripts
+
+- `npm run dev` — Start Next.js development server
+- `npm run build` — Production build (`tsc`, Turbopack, Next.js 16)
+- `npm run lint` — Run ESLint
+- `npm run db:reset:supabase` — Apply Supabase PostgreSQL schema & demo seed data
+- `npm run db:reset` — Apply local XAMPP MySQL schema & demo seed data
+- `npm run auth:seed:firebase` — Create/sync the 6 demo accounts in Firebase Auth and link `firebase_uid` in Supabase
+
+---
+
+## Deployment (Vercel — Recommended Free Tier)
+
+1. Push the repository to GitHub (`.env.local` is excluded by `.gitignore`).
+2. Import the project in **Vercel** and add the variables from `.env.local` under **Project Settings -> Environment Variables** (paste `FIREBASE_PRIVATE_KEY` without outer quotes).
+3. Add your deployed `*.vercel.app` domain to Firebase Console -> **Authentication -> Settings -> Authorized domains**.
+
+---
+
+## Project Documentation
+
+- [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md)
+- [`docs/DATABASE_DOCUMENTATION.md`](docs/DATABASE_DOCUMENTATION.md)
+- [`docs/API_DOCUMENTATION.md`](docs/API_DOCUMENTATION.md)
+- [`docs/SECURITY_DOCUMENTATION.md`](docs/SECURITY_DOCUMENTATION.md)
+- [`docs/FIREBASE_MIGRATION_GUIDE.md`](docs/FIREBASE_MIGRATION_GUIDE.md)
+- [`docs/TESTING_REPORT.md`](docs/TESTING_REPORT.md)
