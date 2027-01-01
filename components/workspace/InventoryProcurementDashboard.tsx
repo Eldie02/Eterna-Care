@@ -200,7 +200,7 @@ export function InventoryProcurementDashboard() {
     }
     setProdSku("");
     setProdName("");
-    setBanner({ tone: "ok", text: `Added catalog SKU ${d.product?.sku} to MySQL.` });
+    setBanner({ tone: "ok", text: `Added catalog SKU ${d.product?.sku} to inventory.` });
     emitDatabaseSync("inventory");
     await loadAll();
   }
@@ -650,7 +650,7 @@ export function InventoryProcurementDashboard() {
               Structured CSV Supplier PO Import
             </h2>
             <p className="mt-1 font-sans text-[12.5px] text-[#475569]">
-              Non-API supplier integration channel: import CSV line items (`sku,item_description,ordered_qty,unit_cost`) into MySQL purchase orders.
+              Non-API supplier integration channel: import CSV line items (`sku,item_description,ordered_qty,unit_cost`) into purchase orders.
             </p>
             <form onSubmit={handleCsvImport} className="mt-4 flex flex-col gap-3 font-sans text-[13px]">
               <select value={csvSupplierId} onChange={(e) => setCsvSupplierId(e.target.value)} className="h-[38px] rounded-[8px] border border-[#94a3b8] bg-white px-3">

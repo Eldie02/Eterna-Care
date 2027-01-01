@@ -187,7 +187,7 @@ export function OperationsDashboard() {
     setNewCaseCertRef("");
     setBanner({
       tone: "ok",
-      text: `Created case ${d.funeralCase?.caseNumber} in MySQL and notified family.`,
+      text: `Created case ${d.funeralCase?.caseNumber} and notified family.`,
     });
     emitDatabaseSync("cases");
     await loadAll();
@@ -206,7 +206,7 @@ export function OperationsDashboard() {
       setBanner({ tone: "err", text: d.error || "Permit verification failed." });
       return;
     }
-    setBanner({ tone: "ok", text: `P.D. 856 Certificate ${cert} verified in MySQL.` });
+    setBanner({ tone: "ok", text: `P.D. 856 Certificate ${cert} verified.` });
     emitDatabaseSync("cases");
     await loadAll();
   }
@@ -636,7 +636,7 @@ export function OperationsDashboard() {
                 type="submit"
                 className="mt-2 h-[42px] cursor-pointer rounded-[10px] bg-[#062f58] font-semibold text-white hover:bg-[#0a5b91]"
               >
-                Create Funeral Case in MySQL
+                Create Funeral Case
               </button>
             </form>
           </section>

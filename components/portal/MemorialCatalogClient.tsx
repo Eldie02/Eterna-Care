@@ -219,7 +219,7 @@ export function MemorialCatalogClient() {
       }
 
       setHoldConfirmation(
-        `Reservation ${data.reservation?.reservationCode} locked in MySQL for ${activeProduct.productName} (${activeProduct.sku}). Inventory updated across Family Portal and ACT-04 Warehouse!`
+        `Reservation ${data.reservation?.reservationCode} locked for ${activeProduct.productName} (${activeProduct.sku}). Inventory updated across Family Portal and ACT-04 Warehouse!`
       );
       emitDatabaseSync("inventory");
       await loadCatalog();
@@ -248,7 +248,7 @@ export function MemorialCatalogClient() {
             Memorial Catalog
           </h1>
           <p className="mt-1 font-sans text-[14.5px] text-[#475569]">
-            Live Mati City Menzi warehouse stock with atomic MySQL reservation
+            Live Mati City Menzi warehouse stock with atomic reservation
             holds and last-unit protection.
           </p>
         </div>
@@ -706,7 +706,7 @@ export function MemorialCatalogClient() {
               </button>
 
               <p className="font-sans text-[12.5px] leading-[1.45] text-[#475569]">
-                Uses an ACID row lock (SELECT ... FOR UPDATE) in MySQL so two
+                Uses an ACID row lock (SELECT ... FOR UPDATE) in PostgreSQL so two
                 customers can never claim the same final unit.
               </p>
             </form>

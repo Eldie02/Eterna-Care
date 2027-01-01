@@ -187,7 +187,7 @@ export function ArrangementsClient() {
         </div>
       </section>
 
-      {/* 5-Step Progress Stepper Driven by MySQL funeral_case_milestones */}
+      {/* 5-Step Progress Stepper Driven by Supabase funeral_case_milestones */}
       <section
         aria-label="Arrangement progress"
         className="mt-[16px] rounded-[18px] border border-[#a0dbf3]/80 bg-white px-[24px] py-[18px] shadow-[0_6px_20px_rgba(6,47,88,0.04)]"
@@ -442,7 +442,7 @@ export function ArrangementsClient() {
               Recent Notification Dispatches
             </h2>
             <p className="mt-[4px] font-sans text-[12.5px] font-medium text-[#0a5b91]">
-              Live MySQL Notification Log ({activeCase.customerMobile})
+              Live Notification Log ({activeCase.customerMobile})
             </p>
 
             <ul className="mt-[18px] flex flex-col gap-[14px]">

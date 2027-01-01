@@ -94,7 +94,7 @@ export function IntegrationsDashboard() {
       tone: simulateHttp503 ? "err" : "ok",
       text: simulateHttp503
         ? `TC-10 Simulated HTTP 503 recorded on NTF-${d.notification?.notificationId} (Status: ${d.notification?.deliveryStatus}, Next Retry: ${d.notification?.nextRetryAt}).`
-        : `Simulated ${channel} persisted in MySQL outbox (NTF-${d.notification?.notificationId}, HTTP ${d.notification?.lastHttpCode}).`,
+        : `Simulated ${channel} persisted in notification outbox (NTF-${d.notification?.notificationId}, HTTP ${d.notification?.lastHttpCode}).`,
     });
     emitDatabaseSync("notifications");
     await loadAll();
@@ -246,7 +246,7 @@ export function IntegrationsDashboard() {
                   Persistent Notification Outbox (Simulated Providers)
                 </h2>
                 <p className="font-sans text-[12px] text-[#475569]">
-                  Stage 1 records simulated Semaphore SMS &amp; SendGrid Email attempts in MySQL without claiming external carrier transmission.
+                  Records simulated Semaphore SMS &amp; SendGrid Email attempts in Supabase without claiming external carrier transmission.
                 </p>
               </div>
               <button

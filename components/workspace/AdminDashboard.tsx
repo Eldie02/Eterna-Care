@@ -150,7 +150,7 @@ export function AdminDashboard() {
     setNewName("");
     setNewEmail("");
     setNewMobile("");
-    setNotice(`Provisioned ${d.user?.fullName} (${d.user?.actorCode}) in MySQL.`);
+    setNotice(`Provisioned ${d.user?.fullName} (${d.user?.actorCode}) in Firebase Auth & Supabase.`);
     await loadAll();
   }
 
@@ -165,7 +165,7 @@ export function AdminDashboard() {
       setNotice(d.error || "User update rejected.");
       return;
     }
-    setNotice(`Updated user #${userId} in MySQL.`);
+    setNotice(`Updated user #${userId}.`);
     await loadAll();
   }
 
@@ -181,7 +181,7 @@ export function AdminDashboard() {
       body: JSON.stringify({ roleId, permissions }),
     });
     if (res.ok) {
-      setNotice(`Updated role #${roleId} permissions in MySQL.`);
+      setNotice(`Updated role #${roleId} permissions.`);
       await loadAll();
     }
   }
@@ -196,7 +196,7 @@ export function AdminDashboard() {
           <p className="mt-2 font-serif text-[28px] font-semibold tabular-nums text-[#062f58]">
             {fmtPhp(totalRevenue)}
           </p>
-          <p className="mt-1 font-sans text-[12px] text-[#309a62]">Live MySQL Payments Sum</p>
+          <p className="mt-1 font-sans text-[12px] text-[#309a62]">Live Payments Sum</p>
         </div>
         <div className="rounded-[16px] border border-[#a0dbf3]/80 bg-white p-5">
           <p className="font-sans text-[12px] font-semibold text-[#0a5b91]">PENDING PO APPROVALS</p>
@@ -429,7 +429,7 @@ export function AdminDashboard() {
                 </select>
                 <input required minLength={8} placeholder="Initial Password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="h-[38px] rounded-[8px] border border-[#94a3b8] px-3 font-mono" />
                 <button type="submit" className="mt-1 h-[40px] cursor-pointer rounded-[9px] bg-[#062f58] font-semibold text-white hover:bg-[#0a5b91]">
-                  Create Account in MySQL
+                  Create Account
                 </button>
               </form>
             </section>

@@ -5,7 +5,7 @@ import { CheckoutClient } from "@/components/portal/CheckoutClient";
 export const metadata: Metadata = {
   title: "Secure Online Checkout — EternaCare Family Portal",
   description:
-    "Settle your EternaCare pre-need installment or service balance via simulated PayMongo checkout backed by MySQL.",
+    "Settle your EternaCare pre-need installment or service balance via simulated PayMongo checkout backed by Supabase.",
 };
 
 export default function CheckoutPage() {

@@ -28,7 +28,7 @@ const PORTAL_PATHWAYS = [
     eyebrow: "LIVE MATI STOCK",
     title: "Memorial Catalog & Holds",
     description:
-      "Browse mahogany and narra caskets, Carrara marble urns, ceramic vessels, and granite markers with instant MySQL holds.",
+      "Browse mahogany and narra caskets, Carrara marble urns, ceramic vessels, and granite markers with instant inventory holds.",
     href: "/portal/catalog",
     cta: "Browse Catalog",
     image: "/images/catalog/ceramic-urn.jpg",
@@ -174,7 +174,7 @@ export function PortalHomeClient() {
       emitDatabaseSync("inquiries");
       setNotes("");
       setSubmittedNotice(
-        `Inquiry #${data.inquiry?.inquiryId} saved to MySQL and dispatched to ACT-02 Funeral Operations Desk (${contactPhone}).`
+        `Inquiry #${data.inquiry?.inquiryId} saved and dispatched to ACT-02 Funeral Operations Desk (${contactPhone}).`
       );
     } catch {
       setSubmittedNotice("Network error while saving inquiry.");
@@ -271,15 +271,15 @@ export function PortalHomeClient() {
             </div>
           </div>
 
-          {/* Right Hero Column: Live MySQL Family Sanctuary Snapshot Card */}
+          {/* Right Hero Column: Live Family Sanctuary Snapshot Card */}
           <div className="rounded-[20px] border border-[#74d0ea]/40 bg-white/96 p-[22px] text-[#0f172a] shadow-[0_24px_60px_rgba(3,18,36,0.35)] backdrop-blur-md">
             <div className="flex items-center justify-between gap-2 border-b border-[#a0dbf3]/60 pb-[12px]">
               <span className="font-sans text-[12px] font-semibold tracking-[0.05em] text-[#0a5b91]">
-                YOUR LIVE MYSQL SNAPSHOT
+                YOUR LIVE PORTAL SNAPSHOT
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-full bg-[#309a62]/15 px-2.5 py-0.5 font-sans text-[11px] font-semibold text-[#309a62]">
                 <span className="inline-block size-[6px] rounded-full bg-[#309a62]" />
-                MySQL Synced
+                Supabase Synced
               </span>
             </div>
 
@@ -533,7 +533,7 @@ export function PortalHomeClient() {
         )}
       </section>
 
-      {/* Immediate Arrangement Modal (Persists to MySQL customer_inquiries) */}
+      {/* Immediate Arrangement Modal (Persists to customer_inquiries) */}
       {requestOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#062f58]/45 p-4 backdrop-blur-xs"
@@ -545,7 +545,7 @@ export function PortalHomeClient() {
             <div className="flex items-start justify-between gap-4">
               <div>
                 <span className="rounded-full bg-[#309a62]/15 px-2.5 py-0.5 font-sans text-[11.5px] font-semibold text-[#309a62]">
-                  24/7 Priority Dispatch · Live MySQL Queue
+                  24/7 Priority Dispatch · Live Queue
                 </span>
                 <h2
                   id="immediate-req-title"

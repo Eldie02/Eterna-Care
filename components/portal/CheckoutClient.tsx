@@ -428,7 +428,7 @@ export function CheckoutClient() {
                 aria-hidden="true"
                 className="size-[7px] rounded-full bg-[#309a62]"
               />
-              Simulated Gateway · MySQL Backed
+              Simulated Gateway · Supabase Backed
             </span>
           </div>
 
@@ -499,7 +499,7 @@ export function CheckoutClient() {
             {/* Simulated Receipt Notification Preferences */}
             <div className="mt-[18px] rounded-[12px] border border-[#a0dbf3]/70 bg-[#a0dbf3]/12 p-[15px]">
               <p className="font-sans text-[13.5px] font-semibold text-[#062f58]">
-                Simulated digital receipt logging (MySQL Notification Outbox)
+                Simulated digital receipt logging (Notification Outbox)
               </p>
 
               <div className="mt-[10px] flex flex-col gap-[10px]">
@@ -566,7 +566,7 @@ export function CheckoutClient() {
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="font-semibold text-[#309a62]">
-                    ✓ Payment Recorded in MySQL · OR{" "}
+                    ✓ Payment Recorded · OR{" "}
                     {issuedReceipt.receiptNumber}
                   </p>
                   <button
@@ -743,7 +743,7 @@ export function CheckoutClient() {
         </aside>
       </div>
 
-      {/* Partial Demo QR & MySQL Transactional Approval Modal */}
+      {/* Partial Demo QR & Transactional Approval Modal */}
       {modalStep !== "closed" && (
         <div
           role="dialog"
@@ -761,7 +761,7 @@ export function CheckoutClient() {
               <div>
                 <div className="flex items-center gap-2">
                   <span className="inline-flex items-center gap-1 rounded-full bg-[#0a5b91] px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-[#74d0ea]">
-                    ACID MYSQL TX
+                    ACID TX
                   </span>
                   <span className="font-mono text-[11px] text-[#a0dbf3]">
                     SIMULATED SANDBOX
@@ -774,7 +774,7 @@ export function CheckoutClient() {
                   {modalStep === "confirmed"
                     ? "Payment Recorded & Official Receipt Issued"
                     : modalStep === "verifying"
-                      ? "Posting MySQL Payment Transaction..."
+                      ? "Posting Payment Transaction..."
                       : "Partial Demo QR Checkout"}
                 </h2>
               </div>
@@ -826,7 +826,7 @@ export function CheckoutClient() {
                 <div className="mt-4 rounded-[12px] border border-[#a0dbf3]/80 bg-[#a0dbf3]/14 px-3.5 py-2.5 font-sans text-[12px] leading-[1.5] text-[#062f58]">
                   This partial QR does not charge a real bank account. Clicking{" "}
                   <strong>Simulate Payment Approval</strong> executes a real
-                  MySQL ACID transaction creating the payment, issuing an
+                  PostgreSQL ACID transaction creating the payment, issuing an
                   Official Receipt, and updating ACT-03 Finance &amp; Pre-Need
                   schedules.
                 </div>
@@ -854,7 +854,7 @@ export function CheckoutClient() {
               <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
                 <div className="size-10 animate-spin rounded-full border-4 border-[#a0dbf3] border-t-[#062f58]" />
                 <p className="mt-4 font-sans text-[14.5px] font-semibold text-[#062f58]">
-                  Recording payment &amp; generating Official Receipt in MySQL...
+                  Recording payment &amp; generating Official Receipt...
                 </p>
               </div>
             )}

@@ -131,7 +131,7 @@ export function PreNeedClient() {
         setStatusNotice(json.error || "Document upload failed.");
         return;
       }
-      setStatusNotice("Signed agreement copy uploaded & linked in MySQL.");
+      setStatusNotice("Signed agreement copy uploaded & linked in Supabase Storage.");
       emitDatabaseSync("documents");
       await loadPreNeed();
     } finally {

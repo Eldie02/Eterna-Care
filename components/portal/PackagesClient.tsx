@@ -208,7 +208,7 @@ export function PackagesClient() {
 
       emitDatabaseSync("inquiries");
       setBookingNotice(
-        `Package inquiry #${data.inquiry?.inquiryId} saved to MySQL (${bookingPkgName}, estimated ₱${(
+        `Package inquiry #${data.inquiry?.inquiryId} saved (${bookingPkgName}, estimated ₱${(
           bookingEstimate ?? 0
         ).toLocaleString("en-PH", { minimumFractionDigits: 2 })}). Visible now in ACT-02 Operations Inbox.`
       );
@@ -235,7 +235,7 @@ export function PackagesClient() {
             Compare Funeral Service Packages
           </h1>
           <p className="mt-2 max-w-[640px] font-sans text-[15px] leading-[1.6] text-[#475569]">
-            Clear, itemized Philippine Peso pricing loaded directly from MySQL
+            Clear, itemized Philippine Peso pricing loaded directly from Supabase
             with no hidden chapel fees. Compare full at-need packages or view
             36-month R.A. 9829 pre-need monthly estimates.
           </p>
@@ -775,7 +775,7 @@ export function PackagesClient() {
                 disabled={submitting}
                 className="mt-1 inline-flex h-[44px] w-full cursor-pointer items-center justify-center rounded-[10px] bg-[#062f58] font-sans text-[14.5px] font-semibold text-white hover:bg-[#0a5b91] disabled:opacity-65"
               >
-                {submitting ? "Saving to MySQL..." : "Confirm Package Inquiry"}
+                {submitting ? "Saving Inquiry..." : "Confirm Package Inquiry"}
               </button>
             </form>
           </div>
